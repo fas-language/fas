@@ -136,6 +136,13 @@ struct GnuHashCtx {
     first u64
 }
 
+fn sysv_hash_job(ctx addr, b u64, e u64, worker u32) void {
+    c handle[GnuHashCtx] = handle_from_addr(ctx)
+    for n u64 in b..e {
+        c.hashes[u64, n] = sysv_hash(c.names[Bytes, c.first + n])
+    }
+}
+
 fn gnu_hash_job(ctx addr, b u64, e u64, worker u32) void {
     c handle[GnuHashCtx] = handle_from_addr(ctx)
     for n u64 in b..e {
@@ -511,6 +518,200 @@ fn dyn_script_got() bool {
     return false
 }
 
+const DYN_ACT_IMP_CALL u8 = 1
+const DYN_ACT_IMP_ABS u8 = 2
+const DYN_ACT_IMP_GOT u8 = 3
+const DYN_ACT_IFUNC_STUB u8 = 4
+const DYN_ACT_IFUNC_SYM u8 = 5
+const DYN_ACT_IFUNC_REL u8 = 6
+const DYN_ACT_REL_ABS u8 = 7
+
+struct DynAct {
+    k u32
+    id u32
+    slot u32
+    kind u8
+}
+
+struct DynObjPlan {
+    acts Vec[DynAct]
+}
+
+struct DynScanCtx {
+    plans addr
+    static_pie bool
+}
+
+fn dyn_rfail_obj(o handle[Obj], ts handle[Sec], r handle[Rel], y handle[Sym], text addr) void {
+    m handle[Buf] = &o.msg
+    buf_clear(m)
+    bb(m, o.path)
+    bs(m, c": ")
+    bb(m, ts.name)
+    bs(m, c"+0x")
+    bx(m, r.offset)
+    bs(m, c" referencing ")
+    bb(m, y.name)
+    bs(m, c": ")
+    bs(m, text)
+    bs(m, c" is unsupported in dynamic output")
+}
+
+fn dyn_scan_job(ctx addr, b u64, e u64, worker u32) void {
+    sc handle[DynScanCtx] = handle_from_addr(ctx)
+    eh_frame addr = c".eh_frame"
+    for f u64 in b..e {
+        lx(f).status = 0
+        o handle[Obj] = obj(f)
+        pl handle[DynObjPlan] = handle_from_addr(sc.plans + f * sizeof[DynObjPlan])
+        for k u64 in 0..zext[u64](o.nrel) {
+            r handle[Rel] = rel(o, k)
+            t u64 = zext[u64](r.target)
+            if r.kind == 0 || r.kind == 35 || !kept(f, t) { continue }
+            ts handle[Sec] = sec(o, t)
+            if (ts.flags & 2) == 0 { continue }
+            si u64 = zext[u64](r.symbol)
+            y handle[Sym] = sym(o, si)
+            slot u32 = lx(f).gotref[u32, k]
+            is_eh bool = ts.name.n == 9 && ts.name.p[u8, 1] == 101 && mem_eq(ts.name.p, eh_frame, 9)
+            imp_key u32 = NONE
+            if y.binding != 0 {
+                id u32 = gid_of(f, si)
+                defined bool = id != NONE && gsym(id).has_res != 0
+                if (is_eh || r.kind == 17 || r.kind == 21) && defined {
+                    // a local reference
+                } else if !ld.dyn_pie && (r.kind == 10 || r.kind == 11) && id != NONE && gsym(id).imp != 0 &&
+                    imp(id).library == NONE && imp(id).binding == 2 {
+                    // an absent weak provider: the address is 0
+                } else if id != NONE {
+                    key u32 = symver_key(id)
+                    if !copy_has(key) && gsym(key).imp != 0 {
+                        p handle[Imp] = imp(key)
+                        if p.visibility != 0 {
+                            m handle[Buf] = &o.msg
+                            buf_clear(m)
+                            bs(m, c"undefined non-default visibility symbol ")
+                            bb(m, gsym(key).name)
+                            lx(f).status = 1
+                            break
+                        }
+                        imp_key = id
+                    }
+                }
+            }
+            if imp_key != NONE {
+                if r.kind == 4 {
+                    pk_kind u8 = imp(symver_key(imp_key)).kind
+                    if pk_kind != 0 && pk_kind != 2 && pk_kind != 10 {
+                        dyn_rfail_obj(o, ts, r, y, c"function call to a data symbol")
+                        lx(f).status = 1
+                        break
+                    }
+                    a handle[DynAct] = vec_add(&pl.acts)
+                    a.k = trunc[u32](k)
+                    a.id = imp_key
+                    a.slot = slot
+                    a.kind = DYN_ACT_IMP_CALL
+                } else if r.kind == 1 {
+                    if (ts.flags & 1) == 0 {
+                        dyn_rfail_obj(o, ts, r, y, c"import relocation in read-only memory")
+                        lx(f).status = 1
+                        break
+                    }
+                    a handle[DynAct] = vec_add(&pl.acts)
+                    a.k = trunc[u32](k)
+                    a.id = imp_key
+                    a.slot = slot
+                    a.kind = DYN_ACT_IMP_ABS
+                } else if !got_relocation(r.kind) {
+                    dyn_rfail_obj(o, ts, r, y, c"direct import relocation (compile position-independent code)")
+                    lx(f).status = 1
+                    break
+                } else {
+                    a handle[DynAct] = vec_add(&pl.acts)
+                    a.k = trunc[u32](k)
+                    a.id = imp_key
+                    a.slot = slot
+                    a.kind = DYN_ACT_IMP_GOT
+                }
+                continue
+            }
+            if is_ifunc(f, si) && !is_eh {
+                if r.kind == 4 || r.kind == 2 {
+                    a handle[DynAct] = vec_add(&pl.acts)
+                    a.k = trunc[u32](k)
+                    a.slot = slot
+                    a.kind = DYN_ACT_IFUNC_STUB
+                } else if r.kind == 1 {
+                    if (ts.flags & 1) == 0 {
+                        dyn_rfail_obj(o, ts, r, y, c"IFUNC relocation in read-only memory")
+                        lx(f).status = 1
+                        break
+                    }
+                    canonical bool = canonical_ifunc(f, si)
+                    if r.addend != 0 && !canonical {
+                        dyn_rfail_obj(o, ts, r, y, c"nonzero addend on local IFUNC address")
+                        lx(f).status = 1
+                        break
+                    }
+                    if !canonical {
+                        a handle[DynAct] = vec_add(&pl.acts)
+                        a.k = trunc[u32](k)
+                        a.kind = DYN_ACT_IFUNC_SYM
+                    } else if ld.dyn_pie {
+                        a handle[DynAct] = vec_add(&pl.acts)
+                        a.k = trunc[u32](k)
+                        a.kind = DYN_ACT_IFUNC_REL
+                    }
+                } else if !got_relocation(r.kind) {
+                    dyn_rfail_obj(o, ts, r, y, c"direct local IFUNC reference")
+                    lx(f).status = 1
+                    break
+                }
+                continue
+            }
+            if y.section == 0 && y.binding != 0 {
+                uid u32 = gid_of(f, si)
+                if uid != NONE && gsym(uid).strong != 0 && gsym(uid).has_res == 0 {
+                    m handle[Buf] = &o.msg
+                    buf_clear(m)
+                    bb(m, o.path)
+                    bs(m, c": undefined symbol ")
+                    bb(m, y.name)
+                    lx(f).status = 1
+                    break
+                }
+            }
+            if ld.dyn_pie && (r.kind == 1 || r.kind == 2 || r.kind == 4 || r.kind == 10 || r.kind == 11 || r.kind == 24) {
+                rs bool = relative_symbol(f, si)
+                if rs && r.kind == 1 {
+                    if (ts.flags & 1) == 0 {
+                        dyn_rfail_obj(o, ts, r, y, c"absolute relocation in read-only memory")
+                        lx(f).status = 1
+                        break
+                    }
+                    a handle[DynAct] = vec_add(&pl.acts)
+                    a.k = trunc[u32](k)
+                    a.kind = DYN_ACT_REL_ABS
+                } else if rs && (r.kind == 10 || r.kind == 11) {
+                    dyn_rfail_obj(o, ts, r, y, c"narrow absolute address relocation (compile position-independent code)")
+                    lx(f).status = 1
+                    break
+                } else if !rs && (r.kind == 2 || r.kind == 4 || r.kind == 24) {
+                    wid u32 = if y.binding != 0 { gid_of(f, si) } else { NONE }
+                    weak_call bool = sc.static_pie && r.kind == 4 && (ts.flags & 4) != 0 && y.section == 0 &&
+                        y.binding == 2 && (wid == NONE || (gsym(wid).has_res == 0 && gsym(wid).strong == 0))
+                    if !weak_call {
+                        dyn_rfail_obj(o, ts, r, y, c"PC-relative reference to an absolute or undefined address")
+                        lx(f).status = 1
+                        break
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn dyn_prepare() void fails {
     c handle[Config] = config()
     ld.dyn_shared = c.mode == MODE_SHARED
@@ -589,85 +790,34 @@ fn dyn_prepare() void fails {
         ds u64 = 0
         if definition(pk_file(x), pk_sec(x), &df, &ds) { map_put(isl, pk(df, ds), trunc[u32](slot)) }
     }
-    eh_frame addr = c".eh_frame"
-    for f u64 in 0..(if script { 0 } else { ld.nobj }) {
-        o handle[Obj] = obj(f)
-        for k u64 in 0..zext[u64](o.nrel) {
-            r handle[Rel] = rel(o, k)
-            t u64 = zext[u64](r.target)
-            if r.kind == 0 || r.kind == 35 || !kept(f, t) { continue }
-            ts handle[Sec] = sec(o, t)
-            if (ts.flags & 2) == 0 { continue }
-            si u64 = zext[u64](r.symbol)
-            y handle[Sym] = sym(o, si)
-            slot u32 = lx(f).gotref[u32, k]
-            imported u32 = NONE
-            if y.binding != 0 {
-                id u32 = gid_of(f, si)
-                defined bool = id != NONE && gsym(id).has_res != 0
-                if ((ts.name.n == 9 && ts.name.p[u8, 1] == 101 && mem_eq(ts.name.p, eh_frame, 9)) || r.kind == 17 || r.kind == 21) && defined {
-                    // a local reference
-                } else if !ld.dyn_pie && (r.kind == 10 || r.kind == 11) && id != NONE && gsym(id).imp != 0 &&
-                    imp(id).library == NONE && imp(id).binding == 2 {
-                    // an absent weak provider: the address is 0
-                } else {
-                    imported = try dyn_import(id, false)
+    if !script && ld.nobj != 0 {
+        plans addr = heap_alloc_zeroed(ld.nobj * sizeof[DynObjPlan] + 8)
+        sc DynScanCtx = { plans, static_pie }
+        ld_pool_for(ld.nobj, 1, &dyn_scan_job, &sc)
+        for f u64 in 0..ld.nobj {
+            pl handle[DynObjPlan] = handle_from_addr(plans + f * sizeof[DynObjPlan])
+            for j u64 in 0..pl.acts.n {
+                a handle[DynAct] = vec_at(&pl.acts, j)
+                ak u8 = a.kind
+                if ak == DYN_ACT_IMP_CALL {
+                    imported u32 = try dyn_import(a.id, false)
+                    try dyn_stub(imported, a.slot)
+                } else if ak == DYN_ACT_IMP_ABS {
+                    imported u32 = try dyn_import(a.id, false)
+                    add_fixup(&symbolic, FX_INPUT, pk(f, zext[u64](a.k)), imported, 1)
+                } else if ak == DYN_ACT_IMP_GOT {
+                    try dyn_import(a.id, false)
+                } else if ak == DYN_ACT_IFUNC_STUB {
+                    try dyn_stub(0, a.slot)
+                } else if ak == DYN_ACT_IFUNC_SYM {
+                    add_fixup(&symbolic, FX_INPUT, pk(f, zext[u64](a.k)), 0, 37)
+                } else if ak == DYN_ACT_IFUNC_REL {
+                    add_fixup(&relative, FX_INPUT, pk(f, zext[u64](a.k)), 0, 8)
+                } else if ak == DYN_ACT_REL_ABS {
+                    add_fixup(&relative, FX_INPUT, pk(f, zext[u64](a.k)), 0, 8)
                 }
             }
-            if imported != NONE {
-                if r.kind == 4 {
-                    pk_kind u8 = imp(symver_key(gid_of(f, si))).kind
-                    if pk_kind != 0 && pk_kind != 2 && pk_kind != 10 { try dyn_rfail(o, ts, r, y, c"function call to a data symbol") }
-                    try dyn_stub(imported, slot)
-                } else if r.kind == 1 {
-                    if (ts.flags & 1) == 0 { try dyn_rfail(o, ts, r, y, c"import relocation in read-only memory") }
-                    add_fixup(&symbolic, FX_INPUT, pk(f, k), imported, 1)
-                } else if !got_relocation(r.kind) {
-                    try dyn_rfail(o, ts, r, y, c"direct import relocation (compile position-independent code)")
-                }
-                continue
-            }
-            if is_ifunc(f, si) && !bytes_is(ts.name, eh_frame) {
-                if r.kind == 4 || r.kind == 2 {
-                    try dyn_stub(0, slot)
-                } else if r.kind == 1 {
-                    if (ts.flags & 1) == 0 { try dyn_rfail(o, ts, r, y, c"IFUNC relocation in read-only memory") }
-                    canonical bool = canonical_ifunc(f, si)
-                    if r.addend != 0 && !canonical { try dyn_rfail(o, ts, r, y, c"nonzero addend on local IFUNC address") }
-                    if !canonical {
-                        add_fixup(&symbolic, FX_INPUT, pk(f, k), 0, 37)
-                    } else if ld.dyn_pie {
-                        add_fixup(&relative, FX_INPUT, pk(f, k), 0, 8)
-                    }
-                } else if !got_relocation(r.kind) {
-                    try dyn_rfail(o, ts, r, y, c"direct local IFUNC reference")
-                }
-                continue
-            }
-            if y.section == 0 && y.binding != 0 {
-                uid u32 = gid_of(f, si)
-                if uid != NONE && gsym(uid).strong != 0 && gsym(uid).has_res == 0 {
-                    m handle[Buf] = msg()
-                    bb(m, o.path)
-                    bs(m, c": undefined symbol ")
-                    bb(m, y.name)
-                    try die()
-                }
-            }
-            if ld.dyn_pie && (r.kind == 1 || r.kind == 2 || r.kind == 4 || r.kind == 10 || r.kind == 11 || r.kind == 24) {
-                rs bool = relative_symbol(f, si)
-                if rs && r.kind == 1 {
-                    if (ts.flags & 1) == 0 { try dyn_rfail(o, ts, r, y, c"absolute relocation in read-only memory") }
-                    add_fixup(&relative, FX_INPUT, pk(f, k), 0, 8)
-                } else if rs && (r.kind == 10 || r.kind == 11) {
-                    try dyn_rfail(o, ts, r, y, c"narrow absolute address relocation (compile position-independent code)")
-                } else if !rs && (r.kind == 2 || r.kind == 4 || r.kind == 24) {
-                    wid u32 = if y.binding != 0 { gid_of(f, si) } else { NONE }
-                    weak_call bool = static_pie && r.kind == 4 && (ts.flags & 4) != 0 && y.section == 0 &&
-                        y.binding == 2 && (wid == NONE || (gsym(wid).has_res == 0 && gsym(wid).strong == 0))
-                    if !weak_call { try dyn_rfail(o, ts, r, y, c"PC-relative reference to an absolute or undefined address") }
-                }
-            }
+            if lx(f).status != 0 { try die_buf(&obj(f).msg) }
         }
     }
     for slot u64 in 0..ld.got_slots.n {
@@ -882,13 +1032,29 @@ fn dyn_prepare() void fails {
         dyn_section(o, d, DYN_HASH, c".hash", 5, 2, 4, 4, 8 + (buckets + symbol_count) * 4)
         wr32(d.p, at, buckets)
         wr32(d.p, at + 4, symbol_count)
-        for n u64 in local_count + 1..symbol_count {
-            h i64 = bitcast[i64](sysv_hash(ordered[Bytes, n]))
-            bucket i64 = h % bitcast[i64](buckets)
-            if bucket < 0 { try die_c(c"SysV hash bucket out of range") }
-            b u64 = at + 8 + bitcast[u64](bucket) * 4
-            wr32(d.p, at + 8 + (buckets + n) * 4, zext[u64]((d.p + b)[u32]))
-            wr32(d.p, b, n)
+        scount u64 = symbol_count - (local_count + 1)
+        if scount >= 512 && ld.pool != null && ld.pool.workers > 1 {
+            shashes addr = heap_alloc(scount * 8 + 8)
+            hc GnuHashCtx = { ordered, shashes, local_count + 1 }
+            ld_pool_for(scount, 256, &sysv_hash_job, &hc)
+            for idx u64 in 0..scount {
+                n u64 = local_count + 1 + idx
+                h i64 = bitcast[i64](shashes[u64, idx])
+                bucket i64 = h % bitcast[i64](buckets)
+                if bucket < 0 { try die_c(c"SysV hash bucket out of range") }
+                b u64 = at + 8 + bitcast[u64](bucket) * 4
+                wr32(d.p, at + 8 + (buckets + n) * 4, zext[u64]((d.p + b)[u32]))
+                wr32(d.p, b, n)
+            }
+        } else {
+            for n u64 in local_count + 1..symbol_count {
+                h i64 = bitcast[i64](sysv_hash(ordered[Bytes, n]))
+                bucket i64 = h % bitcast[i64](buckets)
+                if bucket < 0 { try die_c(c"SysV hash bucket out of range") }
+                b u64 = at + 8 + bitcast[u64](bucket) * 4
+                wr32(d.p, at + 8 + (buckets + n) * 4, zext[u64]((d.p + b)[u32]))
+                wr32(d.p, b, n)
+            }
         }
     }
     dyn_section_meta(o, DYN_RELA, c".rela.dyn", 4, 2, 8, 24, 24 * ld.dyn_fixups.n)

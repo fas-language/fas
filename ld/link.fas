@@ -121,23 +121,41 @@ fn base_relocation(kind u32) bool { return kind == 26 || kind == 29 }
 // Hashtbl.mem resolved.imports
 fn dyn_imported(name Bytes) bool { return ld.imps.n != 0 && import_id(name) != NONE }
 
-fn got_prepare(static_ifunc bool) void fails {
-    canon handle[U64Map] = &ld.got_canonical
-    indices U64Map = {}
-    ih handle[U64Map] = &indices
-    needs_base bool = false
-    for f u64 in 0..ld.nobj {
+struct GotReq {
+    rel_idx u32
+    si u32
+    key u64
+    kind u32
+    model u8
+    canon_ifunc u8
+}
+
+struct GotObjPlan {
+    reqs Vec[GotReq]
+    needs_base u8
+}
+
+struct GotScanCtx {
+    plans addr
+    static_ifunc bool
+}
+
+fn got_scan_job(ctx addr, b u64, e u64, worker u32) void {
+    sc handle[GotScanCtx] = handle_from_addr(ctx)
+    for f u64 in b..e {
         o handle[Obj] = obj(f)
         l handle[Lx] = lx(f)
-        l.gotref = heap_alloc(zext[u64](o.nrel) * 4 + 4)
-        for k u64 in 0..zext[u64](o.nrel) {
+        nrel u64 = zext[u64](o.nrel)
+        l.gotref = heap_alloc(nrel * 4 + 4)
+        mem_set(l.gotref, 0xff, nrel * 4 + 4)
+        pl handle[GotObjPlan] = handle_from_addr(sc.plans + f * sizeof[GotObjPlan])
+        for k u64 in 0..nrel {
             r handle[Rel] = rel(o, k)
-            l.gotref[u32, k] = NONE
-            if base_relocation(r.kind) { needs_base = true }
+            if base_relocation(r.kind) { pl.needs_base = 1 }
             si u64 = zext[u64](r.symbol)
             t u64 = zext[u64](r.target)
             wanted bool = got_relocation(r.kind)
-            if !wanted && !static_ifunc && (r.kind == 4 || r.kind == 2) && (sec(o, t).flags & 2) != 0 {
+            if !wanted && !sc.static_ifunc && (r.kind == 4 || r.kind == 2) && (sec(o, t).flags & 2) != 0 {
                 ifn bool = is_ifunc(f, si)
                 if (r.kind == 4 || (!bytes_is(sec(o, t).name, c".eh_frame") && ifn)) &&
                     (ifn || (sym(o, si).binding != 0 && gid_of(f, si) != NONE && gsym(gid_of(f, si)).imp != 0)) {
@@ -145,11 +163,6 @@ fn got_prepare(static_ifunc bool) void fails {
                 }
             }
             if !wanted || !kept(f, t) { continue }
-            if r.kind == 2 && is_ifunc(f, si) {
-                df u64 = 0
-                ds u64 = 0
-                if definition(f, si, &df, &ds) { map_put(canon, pk(df, ds), 1) }
-            }
             key u64 = 0
             if si == 0 || r.kind == 20 {
                 key = NONE64
@@ -170,21 +183,60 @@ fn got_prepare(static_ifunc bool) void fails {
             } else if (r.kind == 2 || r.kind == 4) && is_ifunc(f, si) {
                 model = GM_IFUNC
             }
-            // the (key, model) pair: the model in bits 56..63
-            key = key ^ (zext[u64](model) << 56)
-            a addr = map_val_addr(ih, key)
+            req handle[GotReq] = vec_add(&pl.reqs)
+            req.rel_idx = trunc[u32](k)
+            req.si = trunc[u32](si)
+            req.key = key ^ (zext[u64](model) << 56)
+            req.kind = r.kind
+            req.model = model
+            req.canon_ifunc = if r.kind == 2 && is_ifunc(f, si) { 1 } else { 0 }
+        }
+    }
+}
+
+fn got_prepare(static_ifunc bool) void fails {
+    canon handle[U64Map] = &ld.got_canonical
+    indices U64Map = {}
+    ih handle[U64Map] = &indices
+    needs_base bool = false
+    plans addr = heap_alloc_zeroed(ld.nobj * sizeof[GotObjPlan] + 8)
+    sc GotScanCtx = { plans, static_ifunc }
+    ld_pool_for(ld.nobj, 1, &got_scan_job, &sc)
+    total_reqs u64 = 0
+    for f u64 in 0..ld.nobj {
+        pl handle[GotObjPlan] = handle_from_addr(plans + f * sizeof[GotObjPlan])
+        if pl.needs_base != 0 { needs_base = true }
+        total_reqs += pl.reqs.n
+    }
+    if total_reqs != 0 {
+        map_reserve(ih, total_reqs)
+        vec_reserve(&ld.got_slots, total_reqs)
+        vec_reserve(&ld.got_model, total_reqs)
+    }
+    for f u64 in 0..ld.nobj {
+        pl handle[GotObjPlan] = handle_from_addr(plans + f * sizeof[GotObjPlan])
+        l handle[Lx] = lx(f)
+        for j u64 in 0..pl.reqs.n {
+            req handle[GotReq] = vec_at(&pl.reqs, j)
+            si u64 = zext[u64](req.si)
+            if req.canon_ifunc != 0 {
+                df u64 = 0
+                ds u64 = 0
+                if definition(f, si, &df, &ds) { map_put(canon, pk(df, ds), 1) }
+            }
+            a addr = map_val_addr(ih, req.key)
             slot u32 = 0
             if a == null {
                 slot = trunc[u32](ld.got_slots.n)
-                map_put(ih, key, slot)
+                map_put(ih, req.key, slot)
                 vec_push(&ld.got_slots, pk(f, si))
-                vec_push(&ld.got_model, model)
-                if r.kind == 19 || r.kind == 20 || r.kind == 34 {
+                vec_push(&ld.got_model, req.model)
+                if req.kind == 19 || req.kind == 20 || req.kind == 34 {
                     vec_push(&ld.got_slots, pk(f, si))
                     second u8 = GM_LOCAL_OFFSET
-                    if r.kind == 19 {
+                    if req.kind == 19 {
                         second = GM_DYNAMIC_OFFSET
-                    } else if r.kind == 34 {
+                    } else if req.kind == 34 {
                         second = GM_DESCRIPTOR_ARGUMENT
                     }
                     vec_push(&ld.got_model, second)
@@ -192,7 +244,7 @@ fn got_prepare(static_ifunc bool) void fails {
             } else {
                 slot = a[u32]
             }
-            l.gotref[u32, k] = slot
+            l.gotref[u32, zext[u64](req.rel_idx)] = slot
         }
     }
     map_free(ih)

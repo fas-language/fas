@@ -433,7 +433,58 @@ fn check_script_archive(a handle[Archive]) void fails {
     }
 }
 
+struct PreRead {
+    data addr
+    size u64
+    dev u64
+    ino u64
+    ok u8
+    consumed u8
+}
+
+fn preread_job(ctx addr, b u64, e u64, worker u32) void {
+    c handle[Config] = config()
+    for i u64 in b..e {
+        it handle[Item] = vec_at(&c.items, i)
+        if it.kind != IT_PATH || ld_vfs_has(it.text) { continue }
+        fd i32 = os_open(it.text.p, O_RDONLY | O_NONBLOCK, 0) catch -1
+        if fd < 0 { continue }
+        st Stat = {}
+        os_fstat(fd, &st) catch {
+            os_close(fd)
+            continue
+        }
+        if (st.mode & S_IFMT) != S_IFREG {
+            os_close(fd)
+            continue
+        }
+        size u64 = bitcast[u64](st.size)
+        if size > MAX_FILE_SIZE {
+            os_close(fd)
+            continue
+        }
+        p addr = null
+        if size != 0 {
+            p = os_mmap(null, size, PROT_READ, MAP_PRIVATE, fd, 0) catch {
+                os_close(fd)
+                continue
+            }
+        }
+        os_close(fd)
+        pr handle[PreRead] = handle_from_addr(ctx + i * sizeof[PreRead])
+        pr.data = p
+        pr.size = size
+        pr.dev = st.dev
+        pr.ino = st.ino
+        pr.ok = 1
+    }
+}
+
 fn read_input(path Bytes, whole bool, as_needed bool, depth u64, scripts handle[Vec[Bytes]]) void fails {
+    try read_input_pre(path, whole, as_needed, depth, scripts, null)
+}
+
+fn read_input_pre(path Bytes, whole bool, as_needed bool, depth u64, scripts handle[Vec[Bytes]], pre handle[PreRead]) void fails {
     ld.file_count += 1
     if ld.file_count > MAX_INPUT_FILES {
         m handle[Buf] = msg()
@@ -447,7 +498,47 @@ fn read_input(path Bytes, whole bool, as_needed bool, depth u64, scripts handle[
     data Bytes = bytes_empty()
     found bool = false
     vdata Bytes = {}
-    if ld_vfs_get(path, &vdata) {
+    if pre != null && pre.ok != 0 {
+        pre.consumed = 1
+        ino_key u64 = hash_mix(pre.dev ^ (pre.ino * 0x9e3779b97f4a7c15))
+        ia addr = map_val_addr(&ld.snapshot_ino, ino_key)
+        if ia != null {
+            sn handle[Snapshot] = vec_at(&ld.snapshots, zext[u64](ia[u32]))
+            if sn.dev == pre.dev && sn.ino == pre.ino {
+                if pre.data != null && pre.size != 0 { os_munmap(pre.data, pre.size) }
+                data = sn.data
+                found = true
+                if data.n > max_size {
+                    m handle[Buf] = msg()
+                    bb(m, path)
+                    bs(m, c": input exceeds ")
+                    bu(m, max_size)
+                    bs(m, c" byte limit or remaining input budget")
+                    try input_die()
+                }
+                stat_add(ST_INPUT_READ_CACHE_HITS, 1)
+            }
+        }
+        if !found {
+            if pre.size > max_size {
+                if pre.data != null && pre.size != 0 { os_munmap(pre.data, pre.size) }
+                m handle[Buf] = msg()
+                bb(m, path)
+                bs(m, c": input exceeds ")
+                bu(m, max_size)
+                bs(m, c" byte limit or remaining input budget")
+                try input_die()
+            }
+            if pre.data != null && pre.size != 0 { ld_track_mmap(pre.data, pre.size) }
+            data = bytes(pre.data, pre.size)
+            sn_idx u32 = trunc[u32](ld.snapshots.n)
+            sn handle[Snapshot] = vec_add(&ld.snapshots)
+            sn.data = data
+            sn.dev = pre.dev
+            sn.ino = pre.ino
+            if ia == null { map_put(&ld.snapshot_ino, ino_key, sn_idx) }
+        }
+    } else if ld_vfs_get(path, &vdata) {
         real Buf = {}
         ld_realpath(path, &real) catch e { try input_die_io(c"realpath", path, e) }
         rb Bytes = buf_bytes(&real)
@@ -678,6 +769,24 @@ fn read_extra(path Bytes) Bytes fails {
 // Reads every input in command-line order, then parses them all.
 fn read_inputs() void fails {
     c handle[Config] = config()
+    prereads addr = null
+    if !ld_vfs_in_memory() && ld.pool != null && ld.pool.workers > 1 && c.items.n >= 8 {
+        rt PhaseStart = {}
+        phase_begin(PH_READ, &rt)
+        prereads = heap_alloc_zeroed(c.items.n * sizeof[PreRead])
+        ld_pool_for(c.items.n, 4, &preread_job, prereads)
+        phase_end(PH_READ, &rt)
+    }
+    defer {
+        if prereads != null {
+            for i u64 in 0..c.items.n {
+                pr handle[PreRead] = handle_from_addr(prereads + i * sizeof[PreRead])
+                if pr.ok != 0 && pr.consumed == 0 && pr.data != null && pr.size != 0 {
+                    os_munmap(pr.data, pr.size)
+                }
+            }
+        }
+    }
     scripts Vec[Bytes] = {}
     // the enclosing groups: they end after `count` items; a script input
     // expands to any number of nodes, so a group's node count is only
@@ -711,14 +820,17 @@ fn read_inputs() void fails {
         }
         path Bytes = it.text
         ld.input_static = it.static_lib
+        pre handle[PreRead] = null
         if it.kind == IT_LIBRARY {
             // static output takes only archives (requires_static_inputs)
             path = try library_find(it.text, library_dynamic(), &ld.ldirs)
+        } else if prereads != null {
+            pre = handle_from_addr(prereads + i * sizeof[PreRead])
         }
         // the file's own depth: inside As_needed, then Static
         fd u64 = depth + extra
         if static_wrap { fd += 1 }
-        try read_input(path, it.whole, it.as_needed, fd, &scripts)
+        try read_input_pre(path, it.whole, it.as_needed, fd, &scripts, pre)
     }
     vec_free(&ends)
     vec_free(&starts)
