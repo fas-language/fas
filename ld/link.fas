@@ -64,8 +64,9 @@ fn check_legacy_sections() void fails {
     }
 }
 
-fn check_non_alloc_references() void fails {
-    for f u64 in 0..ld.nobj {
+fn non_alloc_job(ctx addr, b u64, e u64, worker u32) void {
+    for f u64 in b..e {
+        lx(f).status = 0
         o handle[Obj] = obj(f)
         for k u64 in 0..zext[u64](o.nrel) {
             r handle[Rel] = rel(o, k)
@@ -76,15 +77,24 @@ fn check_non_alloc_references() void fails {
             if !definition(f, zext[u64](r.symbol), &df, &ds) { continue }
             d handle[Sym] = sym(obj(df), ds)
             if d.section != 0 && d.section < 0xff00 && (sec(obj(df), zext[u64](d.section)).flags & 2) == 0 {
-                m handle[Buf] = msg()
+                m handle[Buf] = &o.msg
+                buf_clear(m)
                 bb(m, o.path)
                 bs(m, c": allocatable section ")
                 bb(m, sec(o, t).name)
                 bs(m, c" references non-allocatable symbol ")
                 bb(m, d.name)
-                try die()
+                lx(f).status = 1
+                break
             }
         }
+    }
+}
+
+fn check_non_alloc_references() void fails {
+    ld_pool_for(ld.nobj, 1, &non_alloc_job, null)
+    for f u64 in 0..ld.nobj {
+        if lx(f).status != 0 { try die_buf(&obj(f).msg) }
     }
 }
 
@@ -130,7 +140,7 @@ fn got_prepare(static_ifunc bool) void fails {
             if !wanted && !static_ifunc && (r.kind == 4 || r.kind == 2) && (sec(o, t).flags & 2) != 0 {
                 ifn bool = is_ifunc(f, si)
                 if (r.kind == 4 || (!bytes_is(sec(o, t).name, c".eh_frame") && ifn)) &&
-                    (ifn || (sym(o, si).binding != 0 && dyn_imported(sym(o, si).name))) {
+                    (ifn || (sym(o, si).binding != 0 && gid_of(f, si) != NONE && gsym(gid_of(f, si)).imp != 0)) {
                     wanted = true
                 }
             }
@@ -208,7 +218,7 @@ fn got_prepare(static_ifunc bool) void fails {
     g.alignment = 8
     g.entsize = 8
     g.group = -1
-    o.data = heap_alloc_zeroed(size + 1)
+    o.data = null
     o.len = size
     o.nsym = 1
     o.syms = heap_alloc_zeroed(sizeof[Sym])
@@ -503,7 +513,7 @@ fn relocate_object(f u64) bool {
         si u64 = zext[u64](r.symbol)
         y handle[Sym] = sym(o, si)
         value u64 = 0
-        stub bool = !bytes_is(ts.name, c".eh_frame") && !got_relocation(r.kind) && !base_relocation(r.kind) &&
+        stub bool = ld.ifunc_file != NONE64 && !bytes_is(ts.name, c".eh_frame") && !got_relocation(r.kind) && !base_relocation(r.kind) &&
             ifunc_stub(f, si, &value)
         if !stub && ld.dyn_file != NONE64 && !config().has_script {
             if (r.kind == 4 || r.kind == 2) && lx(f).gotref[u32, k] != NONE {
@@ -530,7 +540,7 @@ fn relocate_object(f u64) bool {
         }
         if r.kind == 23 && !thread_offset(m, value, &value) { return false }
         addend u64 = r.addend
-        if (bytes_is(ts.name, c".eh_frame") || bytes_is(ts.name, c".note.stapsdt")) && vv.has[u8, si] == 0 {
+        if vv.has[u8, si] == 0 && (bytes_is(ts.name, c".eh_frame") || bytes_is(ts.name, c".note.stapsdt")) {
             addend = 0
         }
         width u64 = relocation_width(r.kind)
@@ -652,6 +662,8 @@ fn blit_job(ctx addr, b u64, e u64, worker u32) void {
         k u64 = pk_sec(x)
         s handle[Sec] = sec(obj(f), k)
         if s.kind == 8 || s.size == 0 { continue }
+        if f == ld.dyn_file && (k == DYN_DYNSYM || k == DYN_RELA || k == DYN_PLT || k == DYN_DYNAMIC) { continue }
+        if f == ld.got_file && k == 1 { continue }
         mem_copy(ld.image + place(f, k).offset, sec_data(f, s), s.size)
     }
 }
@@ -670,6 +682,114 @@ fn add_string(b handle[Buf], s Bytes) u32 fails {
     bb(b, s)
     buf_u8(b, 0)
     return trunc[u32](offset)
+}
+
+struct ObjSymPlan {
+    n_local u64
+    n_global u64
+    str_bytes u64
+    local_off u64
+    global_off u64
+    str_off u64
+}
+
+struct DirectSymCtx {
+    plans addr          // ObjSymPlan per object
+    total_locals u64
+    symtab_offset u64
+    strtab_offset u64
+}
+
+fn sym_count_job(ctx addr, b u64, e u64, worker u32) void {
+    plans addr = ctx
+    for f u64 in b..e {
+        o handle[Obj] = obj(f)
+        nl u64 = 0
+        ng u64 = 0
+        sb u64 = 0
+        for i u64 in 1..zext[u64](o.nsym) {
+            y handle[Sym] = sym(o, i)
+            if !live(f, y) { continue }
+            if y.binding != 0 {
+                g handle[GSym] = gsym(gid_of(f, i))
+                if g.has_res == 0 || zext[u64](g.res_file) != f || zext[u64](g.res_sym) != i { continue }
+                ng += 1
+            } else {
+                nl += 1
+            }
+            sb += y.name.n + 1
+        }
+        p handle[ObjSymPlan] = handle_from_addr(plans + f * sizeof[ObjSymPlan])
+        p.n_local = nl
+        p.n_global = ng
+        p.str_bytes = sb
+    }
+}
+
+fn sym_direct_emit_job(ctx addr, b u64, e u64, worker u32) void {
+    dc handle[DirectSymCtx] = handle_from_addr(ctx)
+    img addr = ld.image
+    for f u64 in b..e {
+        o handle[Obj] = obj(f)
+        p handle[ObjSymPlan] = handle_from_addr(dc.plans + f * sizeof[ObjSymPlan])
+        if p.n_local == 0 && p.n_global == 0 { continue }
+        l_idx u64 = p.local_off
+        g_idx u64 = dc.total_locals + p.global_off
+        s_off u64 = p.str_off
+        for i u64 in 1..zext[u64](o.nsym) {
+            y handle[Sym] = sym(o, i)
+            if !live(f, y) { continue }
+            idx u64 = 0
+            vis u8 = y.visibility
+            if y.binding != 0 {
+                g handle[GSym] = gsym(gid_of(f, i))
+                if g.has_res == 0 || zext[u64](g.res_file) != f || zext[u64](g.res_sym) != i { continue }
+                vis = g.res_vis
+                idx = g_idx
+                g_idx += 1
+            } else {
+                idx = l_idx
+                l_idx += 1
+            }
+            if y.name.n != 0 { mem_copy(img + dc.strtab_offset + s_off, y.name.p, y.name.n) }
+            img[u8, dc.strtab_offset + s_off + y.name.n] = 0
+            at u64 = dc.symtab_offset + (idx + 1) * 24
+            wr32(img, at, s_off)
+            wr8(img, at + 4, (zext[u64](y.binding) << 4) | zext[u64](y.kind))
+            wr8(img, at + 5, zext[u64](vis))
+            shndx u64 = if y.section == 0xfff1 { 0xfff1 } else { zext[u64](place(f, zext[u64](y.section)).output_index) }
+            wr16(img, at + 6, shndx)
+            wr64(img, at + 8, sym_address(f, y))
+            wr64(img, at + 16, y.size)
+            s_off += y.name.n + 1
+        }
+    }
+}
+
+struct SymEmitCtx {
+    locals handle[Vec[SymOut]]
+    globals handle[Vec[SymOut]]
+    symtab_offset u64
+}
+
+fn symtab_emit_job(ctx addr, b u64, e u64, worker u32) void {
+    sc handle[SymEmitCtx] = handle_from_addr(ctx)
+    ln u64 = sc.locals.n
+    for j u64 in b..e {
+        ent handle[SymOut] = if j < ln { vec_at(sc.locals, j) } else { vec_at(sc.globals, j - ln) }
+        f u64 = zext[u64](ent.file)
+        y handle[Sym] = sym(obj(f), ent.sym)
+        at u64 = sc.symtab_offset + (j + 1) * 24
+        wr32(ld.image, at, zext[u64](ent.name))
+        wr8(ld.image, at + 4, (zext[u64](y.binding) << 4) | zext[u64](y.kind))
+        vis u8 = y.visibility
+        if y.binding != 0 { vis = gsym(gid_of(f, ent.sym)).res_vis }
+        wr8(ld.image, at + 5, zext[u64](vis))
+        shndx u64 = if y.section == 0xfff1 { 0xfff1 } else { zext[u64](place(f, zext[u64](y.section)).output_index) }
+        wr16(ld.image, at + 6, shndx)
+        wr64(ld.image, at + 8, sym_address(f, y))
+        wr64(ld.image, at + 16, y.size)
+    }
 }
 
 fn section_header(at u64, name u64, kind u64, flags u64, address u64, offset u64, size u64,
@@ -824,29 +944,55 @@ fn build_image() void fails {
     entry u64 = try entry_address()
 
     // the symbol table: live canonical symbols, locals first
+    direct_symtab bool = !c.has_map
+    sym_plans addr = null
+    total_locals u64 = 0
+    total_globals u64 = 0
+    strtab_len u64 = 1
     strtab Buf = {}
-    buf_u8(&strtab, 0)
     shstrtab Buf = {}
+    buf_reserve(&shstrtab, 1024)
     buf_u8(&shstrtab, 0)
     locals Vec[SymOut] = {}
     globals Vec[SymOut] = {}
-    for f u64 in 0..ld.nobj {
-        o handle[Obj] = obj(f)
-        for i u64 in 1..zext[u64](o.nsym) {
-            y handle[Sym] = sym(o, i)
-            if !live(f, y) { continue }
-            if y.binding != 0 {
-                g handle[GSym] = gsym(gid_of(f, i))
-                if g.has_res == 0 || zext[u64](g.res_file) != f || zext[u64](g.res_sym) != i { continue }
-            }
-            name u32 = try add_string(&strtab, y.name)
-            e handle[SymOut] = vec_add(if y.binding == 0 { &locals } else { &globals })
-            e.file = trunc[u32](f)
-            e.name = name
-            e.sym = i
+    if direct_symtab {
+        sym_plans = heap_alloc(ld.nobj * sizeof[ObjSymPlan] + 8)
+        ld_pool_for(ld.nobj, 1, &sym_count_job, sym_plans)
+        for f u64 in 0..ld.nobj {
+            p handle[ObjSymPlan] = handle_from_addr(sym_plans + f * sizeof[ObjSymPlan])
+            p.local_off = total_locals
+            p.global_off = total_globals
+            p.str_off = strtab_len
+            total_locals += p.n_local
+            total_globals += p.n_global
+            strtab_len = try out_add(strtab_len, p.str_bytes)
         }
+    } else {
+        buf_reserve(&strtab, umax(4096, ld.symbol_total * 20))
+        buf_u8(&strtab, 0)
+        vec_reserve(&locals, umax(64, ld.symbol_total / 2))
+        vec_reserve(&globals, umax(64, ld.gsyms.n))
+        for f u64 in 0..ld.nobj {
+            o handle[Obj] = obj(f)
+            for i u64 in 1..zext[u64](o.nsym) {
+                y handle[Sym] = sym(o, i)
+                if !live(f, y) { continue }
+                if y.binding != 0 {
+                    g handle[GSym] = gsym(gid_of(f, i))
+                    if g.has_res == 0 || zext[u64](g.res_file) != f || zext[u64](g.res_sym) != i { continue }
+                }
+                name u32 = try add_string(&strtab, y.name)
+                e handle[SymOut] = vec_add(if y.binding == 0 { &locals } else { &globals })
+                e.file = trunc[u32](f)
+                e.name = name
+                e.sym = i
+            }
+        }
+        total_locals = locals.n
+        total_globals = globals.n
+        strtab_len = strtab.n
     }
-    symbol_count u64 = locals.n + globals.n + 1
+    symbol_count u64 = total_locals + total_globals + 1
     symtab_size u64 = try chk_add(c"output symbol count", MAX_OUTPUT / 24, 0, symbol_count) * 24
     content_count u64 = ld.headers.n
     name_offsets addr = heap_alloc(content_count * 4 + 4)
@@ -858,12 +1004,12 @@ fn build_image() void fails {
     shstrtab_name u64 = zext[u64](try add_string(&shstrtab, bytes_c(c".shstrtab")))
     symtab_offset u64 = try out_align(ld.lay_cursor, 8)
     strtab_offset u64 = try out_add(symtab_offset, symtab_size)
-    shstrtab_offset u64 = try out_add(strtab_offset, strtab.n)
+    shstrtab_offset u64 = try out_add(strtab_offset, strtab_len)
     shoff u64 = try out_align(try out_add(shstrtab_offset, shstrtab.n), 8)
     section_count u64 = content_count + 4
     size u64 = try out_add(shoff, section_count * 64)
     ld.image_size = size
-    ld.image = heap_alloc_zeroed(size + 8)
+    ld.image = alloc_output_image(size)
 
     for k u64 in 0..content_count {
         s handle[OutSec] = vec_at(&ld.headers, k)
@@ -904,9 +1050,12 @@ fn build_image() void fails {
                 try die()
             }
             v u64 = vv.v[u64, si]
-            if model != GM_ADDRESS && dyn_imported(sym(obj(sf), si).name) {
-                wr64(ld.image, p.offset + slot * 8, 0)
-                continue
+            if model != GM_ADDRESS {
+                sgid u32 = if sym(obj(sf), si).binding != 0 { gid_of(sf, si) } else { NONE }
+                if sgid != NONE && gsym(sgid).imp != 0 {
+                    wr64(ld.image, p.offset + slot * 8, 0)
+                    continue
+                }
             }
             if model == GM_THREAD && c.mode != MODE_SHARED && !thread_offset(msg(), v, &v) { try die() }
             if model == GM_MODULE_ID { v = 1 }
@@ -1012,22 +1161,34 @@ fn build_image() void fails {
     program_header(phnum - 1, 0x6474e551, 6, 0, 0, 0, 0, 16)
 
     // symbols
-    for j u64 in 0..locals.n + globals.n {
-        e handle[SymOut] = if j < locals.n { vec_at(&locals, j) } else { vec_at(&globals, j - locals.n) }
-        f u64 = zext[u64](e.file)
-        y handle[Sym] = sym(obj(f), e.sym)
-        at u64 = symtab_offset + (j + 1) * 24
-        wr32(ld.image, at, zext[u64](e.name))
-        wr8(ld.image, at + 4, (zext[u64](y.binding) << 4) | zext[u64](y.kind))
-        vis u8 = y.visibility
-        if y.binding != 0 { vis = gsym(gid_of(f, e.sym)).res_vis }
-        wr8(ld.image, at + 5, zext[u64](vis))
-        shndx u64 = if y.section == 0xfff1 { 0xfff1 } else { zext[u64]((try get_placement(f, zext[u64](y.section))).output_index) }
-        wr16(ld.image, at + 6, shndx)
-        wr64(ld.image, at + 8, sym_address(f, y))
-        wr64(ld.image, at + 16, y.size)
+    if direct_symtab {
+        ld.image[u8, strtab_offset] = 0
+        dc DirectSymCtx = { sym_plans, total_locals, symtab_offset, strtab_offset }
+        ld_pool_for(ld.nobj, 1, &sym_direct_emit_job, &dc)
+    } else {
+        total_syms u64 = locals.n + globals.n
+        if total_syms >= 512 && ld.pool != null && ld.pool.workers > 1 {
+            sc SymEmitCtx = { &locals, &globals, symtab_offset }
+            ld_pool_for(total_syms, 256, &symtab_emit_job, &sc)
+        } else {
+            for j u64 in 0..total_syms {
+                e handle[SymOut] = if j < locals.n { vec_at(&locals, j) } else { vec_at(&globals, j - locals.n) }
+                f u64 = zext[u64](e.file)
+                y handle[Sym] = sym(obj(f), e.sym)
+                at u64 = symtab_offset + (j + 1) * 24
+                wr32(ld.image, at, zext[u64](e.name))
+                wr8(ld.image, at + 4, (zext[u64](y.binding) << 4) | zext[u64](y.kind))
+                vis u8 = y.visibility
+                if y.binding != 0 { vis = gsym(gid_of(f, e.sym)).res_vis }
+                wr8(ld.image, at + 5, zext[u64](vis))
+                shndx u64 = if y.section == 0xfff1 { 0xfff1 } else { zext[u64]((try get_placement(f, zext[u64](y.section))).output_index) }
+                wr16(ld.image, at + 6, shndx)
+                wr64(ld.image, at + 8, sym_address(f, y))
+                wr64(ld.image, at + 16, y.size)
+            }
+        }
+        mem_copy(ld.image + strtab_offset, strtab.p, strtab.n)
     }
-    mem_copy(ld.image + strtab_offset, strtab.p, strtab.n)
     mem_copy(ld.image + shstrtab_offset, shstrtab.p, shstrtab.n)
 
     for k u64 in 0..content_count {
@@ -1042,8 +1203,8 @@ fn build_image() void fails {
             s.offset, s.size, link, info, s.alignment, s.entsize)
     }
     section_header(shoff + (content_count + 1) * 64, symtab_name, 2, 0, 0, symtab_offset, symtab_size,
-        content_count + 2, locals.n + 1, 8, 24)
-    section_header(shoff + (content_count + 2) * 64, strtab_name, 3, 0, 0, strtab_offset, strtab.n, 0, 0, 1, 0)
+        content_count + 2, total_locals + 1, 8, 24)
+    section_header(shoff + (content_count + 2) * 64, strtab_name, 3, 0, 0, strtab_offset, strtab_len, 0, 0, 1, 0)
     section_header(shoff + (content_count + 3) * 64, shstrtab_name, 3, 0, 0, shstrtab_offset, shstrtab.n, 0, 0, 1, 0)
     if c.has_map { try map_build(entry, &locals, &globals) }
     stat_add(ST_OUTPUT_BYTES, ld.image_size)
@@ -1330,7 +1491,68 @@ fn check_output(output Bytes, inputs handle[Vec[Bytes]], reverse bool, out_st ha
     return true
 }
 
+fn alloc_output_image(size u64) addr {
+    if size == 0 || ld_vfs_in_memory() || ld.out_discard {
+        return heap_alloc_zeroed(size + 8)
+    }
+    c handle[Config] = config()
+    path Bytes = c.output
+    mode u32 = if c.mode == MODE_SHARED { 0o644 } else { 0o755 }
+    dir_len usize = 0
+    slash usize = bytes_rindex(path, 47) catch path.n
+    if slash != path.n { dir_len = slash + 1 }
+    fd i32 = -1
+    while true {
+        buf_clear(&ld.out_tmp)
+        buf_raw(&ld.out_tmp, path.p, dir_len)
+        buf_str(&ld.out_tmp, c".fas-ld-")
+        file_temp_counter += 1
+        buf_hex(&ld.out_tmp, hash_mix(zext[u64](os_getpid()) ^ os_clock_ns(CLOCK_MONOTONIC) ^ (file_temp_counter << 40)), 12)
+        buf_str(&ld.out_tmp, c".tmp")
+        fd = os_open(buf_cstr(&ld.out_tmp), O_RDWR | O_CREAT | O_EXCL, mode) catch e {
+            if e == Exists { continue }
+            return heap_alloc_zeroed(size + 8)
+        }
+        break
+    }
+    st Stat = {}
+    os_fstat(fd, &st) catch {
+        os_close(fd)
+        os_unlink(ld.out_tmp.p) catch {}
+        return heap_alloc_zeroed(size + 8)
+    }
+    final u32 = st.mode & 0o7777 & mode
+    os_fchmod(fd, 0o600) catch {
+        os_close(fd)
+        os_unlink(ld.out_tmp.p) catch {}
+        return heap_alloc_zeroed(size + 8)
+    }
+    os_ftruncate(fd, size) catch {
+        os_close(fd)
+        os_unlink(ld.out_tmp.p) catch {}
+        return heap_alloc_zeroed(size + 8)
+    }
+    mapped addr = os_mmap(null, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) catch {
+        os_close(fd)
+        os_unlink(ld.out_tmp.p) catch {}
+        return heap_alloc_zeroed(size + 8)
+    }
+    ld.out_fd = fd
+    ld.out_mode = final
+    return mapped
+}
+
+fn cleanup_output_mmap() void {
+    if ld.out_fd >= 0 {
+        if ld.image != null && ld.image_size != 0 { os_munmap(ld.image, ld.image_size) }
+        os_close(ld.out_fd)
+        ld.out_fd = -1
+        if ld.out_tmp.n != 0 { os_unlink(ld.out_tmp.p) catch {} }
+    }
+}
+
 fn link_and_publish() void fails {
+    defer { cleanup_output_mmap() }
     c handle[Config] = config()
     output Bytes = c.output
     in_mem bool = ld_vfs_in_memory()
@@ -1362,6 +1584,7 @@ fn link_and_publish() void fails {
         exists bool = try check_output(output, &paths, false, &st)
         discard = exists && try null_output(output, &st)
     }
+    ld.out_discard = discard
     vec_free(&paths)
     if c.has_script { try ls_parse(c.script, try input_read(c.script, 4 * 1024 * 1024)) }
     try resolve()
@@ -1386,6 +1609,19 @@ fn link_and_publish() void fails {
     phase_begin(PH_WRITE, &wt)
     if discard {
         stat_add(ST_DISCARDED_OUTPUT_BYTES, ld.image_size)
+        return
+    }
+    if ld.out_fd >= 0 {
+        fd i32 = ld.out_fd
+        os_fchmod(fd, ld.out_mode) catch e { try die_io(c"write", output, e) }
+        os_rename(ld.out_tmp.p, output.p) catch e { try die_io(c"write", output, e) }
+        os_close(fd)
+        ld.out_fd = -1
+        if ld.ld_api_active && ld.image != null && ld.image_size != 0 {
+            os_munmap(ld.image, ld.image_size)
+            ld.image = null
+        }
+        phase_end(PH_WRITE, &wt)
         return
     }
     permissions u32 = if c.mode == MODE_SHARED { 0o644 } else { 0o755 }

@@ -22,7 +22,9 @@ const SYS_LSEEK u64 = 8
 const SYS_MMAP u64 = 9
 const SYS_MUNMAP u64 = 11
 const SYS_MREMAP u64 = 25
+const SYS_MADVISE u64 = 28
 const SYS_GETPID u64 = 39
+const SYS_FTRUNCATE u64 = 77
 const SYS_GETCWD u64 = 79
 const SYS_FCHMOD u64 = 91
 const SYS_CLOCK_GETTIME u64 = 228
@@ -139,6 +141,10 @@ fn os_fstat(fd i32, st handle[Stat]) void fails {
     r i64 = try syscall[fails](SYS_FSTAT, fd, handle_addr(st))
 }
 
+fn os_ftruncate(fd i32, size u64) void fails {
+    r i64 = try syscall[fails](SYS_FTRUNCATE, fd, size)
+}
+
 // stat (follows symbolic links) or lstat (`follow` false)
 fn os_stat(path addr, st handle[Stat], follow bool) void fails {
     flags u64 = if follow { 0 } else { AT_SYMLINK_NOFOLLOW }
@@ -193,6 +199,11 @@ const PROT_WRITE u64 = 2
 const MAP_SHARED u64 = 1
 const MAP_PRIVATE u64 = 2
 const MAP_ANONYMOUS u64 = 0x20
+const MADV_HUGEPAGE u64 = 14
+
+fn os_madvise(p addr, n usize, advice u64) void {
+    r i64 = syscall(SYS_MADVISE, p, n, advice)
+}
 const MREMAP_MAYMOVE u64 = 1
 
 fn os_mmap(p addr, n usize, prot u64, flags u64, fd i32, offset u64) addr fails {

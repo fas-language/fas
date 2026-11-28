@@ -38,6 +38,7 @@ struct Sec {
 
 struct Sym {
     name Bytes
+    hash u64            // precomputed bytes_hash(name) for global symbols
     value u64
     size u64
     section u32         // st_shndx as read (SHN_* values kept)
@@ -79,6 +80,7 @@ struct Obj {
     name_bytes u64
     dec addr            // u64 sizes of the decoded debug sections, in order
     ndec u32            // not yet charged to the combined input budget
+    has_tls_rel u8      // 1 if any relocation is a TLS relocation
     msg Buf             // the failure message, when the parse failed
 }
 
@@ -187,7 +189,13 @@ fn name_at(o handle[Obj], offset u64, size u64, name_offset u64) Bytes fails {
     start u64 = offset + name_offset
     limit u64 = umin(offset + size, start + 65536)
     e u64 = start
-    while e < limit && o.data[u8, e] != 0 { e += 1 }
+    d addr = o.data
+    while e + 8 <= limit {
+        w u64 = (d + e)[u64]
+        if ((w - 0x0101010101010101) & ~w & 0x8080808080808080) != 0 { break }
+        e += 8
+    }
+    while e < limit && d[u8, e] != 0 { e += 1 }
     if e == limit { try efail(o, c"name: unterminated string or name exceeds 65535 bytes") }
     n u64 = e - start
     lim u64 = MAX_NAME_BYTES
@@ -855,7 +863,8 @@ fn elf_parse_class(o handle[Obj], scripted bool, narrow bool) void fails {
                 if value > target.size || size > target.size - value {
                     try yfail(o, name, c"value or size exceeds its section")
                 }
-                if bytes_is(target.name, c".note.GNU-stack") && (kind != 3 || binding != 0 || value != 0 || size != 0) {
+                if target.size == 0 && target.flags == 0 && target.name.n == 15 &&
+                    mem_eq(target.name.p, c".note.GNU-stack", 15) && (kind != 3 || binding != 0 || value != 0 || size != 0) {
                     try yfail(o, name, c"definition in discarded stack marker")
                 }
                 if kind == 10 && ((target.flags & 6) != 6 || value >= target.size) {
@@ -864,6 +873,7 @@ fn elf_parse_class(o handle[Obj], scripted bool, narrow bool) void fails {
             }
             y handle[Sym] = sym(o, index)
             y.name = name
+            if binding != 0 { y.hash = bytes_hash(name) }
             y.binding = trunc[u8](binding)
             y.kind = trunc[u8](kind)
             y.visibility = trunc[u8](visibility)
@@ -984,15 +994,17 @@ fn elf_parse_class(o handle[Obj], scripted bool, narrow bool) void fails {
         s handle[Sec] = sec(o, index)
         if s.kind != reltype { continue }
         t handle[Sec] = sec(o, zext[u64](s.info))
+        t_is_sdt bool = t.kind == 7 && bytes_is(t.name, c".note.stapsdt")
         for n u64 in 0..s.size / relsize {
             at u64 = s.offset + n * relsize
             info u64 = if narrow { rd32(d, at + 4) } else { rd64(d, at + 8) }
             shift u64 = if narrow { 8 } else { 32 }
             kind u64 = info & ((1 << shift) - 1)
+            if kind == 17 || (kind >= 19 && kind <= 23) || kind == 34 || kind == 35 { o.has_tls_rel = 1 }
             symbol u64 = try idx(o, c"relocation symbol index", bitcast[i64](symbol_count) - 1, info >> shift)
             raw_offset u64 = if narrow { rd32(d, at) } else { rd64(d, at) }
             offset u64 = try idx(o, c"relocation offset", bitcast[i64](t.size), raw_offset)
-            if kind != 0 && bytes_is(t.name, c".note.stapsdt") &&
+            if kind != 0 && t_is_sdt &&
                 (kind != 1 || !sdt_has(&sdt, zext[u64](s.info), offset)) {
                 try efail(o, c"section .note.stapsdt: relocation must target a probe address field")
             }

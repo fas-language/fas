@@ -6,6 +6,7 @@
 
 // Got.ifunc
 fn is_ifunc(f u64, i u64) bool {
+    if !ld.has_ifunc { return false }
     y handle[Sym] = sym(obj(f), i)
     if y.binding == 0 { return y.kind == 10 }
     id u32 = gid_of(f, i)

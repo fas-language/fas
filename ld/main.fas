@@ -67,9 +67,26 @@ fn run_cli() void fails {
     threads u32 = 0
     t addr = os_getenv(c"FAS_LD_THREADS")
     if t != null { threads = trunc[u32](bytes_to_u64(bytes_c(t)) catch 0) }
+    if threads == 0 {
+        ninputs u64 = 0
+        for k u64 in 0..c.items.n {
+            ik u8 = vec_at(&c.items, k).kind
+            if ik == IT_PATH || ik == IT_LIBRARY { ninputs += 1 }
+        }
+        if ninputs < 8 {
+            threads = 1
+        } else {
+            // Default to physical core count (avoid SMT sibling thrashing on memory-bound links).
+            cpus u32 = thread_cpu_count()
+            threads = if cpus > 6 { cpus / 2 } else { cpus }
+            if threads < 1 { threads = 1 }
+        }
+    }
+    heap_single_threaded = true
     pool_p handle[Pool] = handle_from_addr(heap_alloc_zeroed(sizeof[Pool]))
     ld.pool = pool_start_on(pool_p, threads)
     defer { pool_stop(ld.pool) }
     if c.relocatable { try partial_link_and_publish() } else { try link_and_publish() }
     stats_print()
+    os_exit(0)
 }

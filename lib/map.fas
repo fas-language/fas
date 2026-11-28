@@ -64,10 +64,11 @@ fn map_val_addr[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH,
     return &m.slots[MapSlot[K, V], i].val
 }
 
-fn map_grow[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH, EQ]]) void {
+fn map_grow_to[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH, EQ]], target usize) void {
     old addr = m.slots
     old_cap usize = m.cap
     cap usize = if old_cap == 0 { 16 } else { old_cap * 2 }
+    while cap < target { cap *= 2 }
     m.slots = heap_alloc_zeroed(cap * sizeof[MapSlot[K, V]])
     m.cap = cap
     mask usize = cap - 1
@@ -82,6 +83,15 @@ fn map_grow[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH, EQ]
         }
     }
     heap_free(old)
+}
+
+fn map_grow[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH, EQ]]) void {
+    map_grow_to(m, if m.cap == 0 { 16 } else { m.cap * 2 })
+}
+
+fn map_reserve[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH, EQ]], count usize) void {
+    need usize = (count * 4) / 3 + 1
+    if need > m.cap { map_grow_to(m, need) }
 }
 
 // sets the value for `k`, replacing an old one; true when `k` is new

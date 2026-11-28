@@ -81,6 +81,7 @@ fn symver_alias(o handle[Obj], extra handle[Vec[Sym]], kx handle[KeyIndex], ids 
     // s may move when extra grows: copy from its current address
     copy_into(alias, symver_sym(o, extra, i))
     alias.name = name
+    alias.hash = bytes_hash(name)
     symver_define(o, extra, kx, ids, name, zext[u64](o.nsym) + extra.n - 1)
 }
 
@@ -142,6 +143,7 @@ fn has_default_at(b Bytes) bool {
 }
 
 fn check_static_versions() void fails {
+    if !ld.has_symver_at { return }
     for pass u64 in 0..2 {
     for i u64 in 0..ld.gsyms.n {
         g handle[GSym] = gsym(trunc[u32](i))
@@ -185,18 +187,21 @@ fn sv_version(id u32, key addr) u64 {
 // lookup descriptor with no provider
 fn shared_output_add(f u64, i u64, id u32) void {
     y handle[Sym] = sym(obj(f), i)
+    if y.kind == 6 { ld.has_tls = true }
     g handle[GSym] = gsym(id)
-    key Bytes = {}
-    at u64 = sv_version(id, &key)
     p handle[Imp] = imp_put(id)
-    p.name = symver_name(y.name)
+    p.name = if ld.has_symver_at { symver_name(y.name) } else { y.name }
     p.kind = y.kind
     p.binding = if y.section == 0 && g.strong != 0 { 1 } else { y.binding }
     p.size = y.size
     p.is_default = 1
-    if at != NONE64 {
-        p.version = sv_version_text(key, at)
-        p.is_default = if symver_default(key, at) { 1 } else { 0 }
+    if ld.has_symver_at {
+        key Bytes = {}
+        at u64 = sv_version(id, &key)
+        if at != NONE64 {
+            p.version = sv_version_text(key, at)
+            p.is_default = if symver_default(key, at) { 1 } else { 0 }
+        }
     }
 }
 
@@ -212,31 +217,33 @@ fn shared_output_prepare() void fails {
         try check_static_versions()
         return
     }
-    for pass u64 in 0..3 {
-        for i u64 in 0..ld.gsyms.n {
-            id u32 = trunc[u32](i)
-            g handle[GSym] = gsym(id)
-            if g.has_res == 0 { continue }
-            at_name bool = bytes_contains(g.name, 64)
-            if pass == 0 && !(at_name && has_default_at(g.name)) { continue }
-            if pass == 1 && !at_name { continue }
-            key Bytes = {}
-            at u64 = sv_version(id, &key)
-            if at == NONE64 { continue }
-            version Bytes = sv_version_text(key, at)
-            found bool = false
-            if c.has_version_script {
-                for n u64 in 0..vs_node_count() {
-                    if bytes_eq(vs_node(n).name, version) { found = true }
+    if ld.has_symver_at {
+        for pass u64 in 0..3 {
+            for i u64 in 0..ld.gsyms.n {
+                id u32 = trunc[u32](i)
+                g handle[GSym] = gsym(id)
+                if g.has_res == 0 { continue }
+                at_name bool = bytes_contains(g.name, 64)
+                if pass == 0 && !(at_name && has_default_at(g.name)) { continue }
+                if pass == 1 && !at_name { continue }
+                key Bytes = {}
+                at u64 = sv_version(id, &key)
+                if at == NONE64 { continue }
+                version Bytes = sv_version_text(key, at)
+                found bool = false
+                if c.has_version_script {
+                    for n u64 in 0..vs_node_count() {
+                        if bytes_eq(vs_node(n).name, version) { found = true }
+                    }
                 }
-            }
-            if !found {
-                m handle[Buf] = msg()
-                bs(m, c"symbol ")
-                bb(m, g.name)
-                bs(m, c" references missing version node ")
-                bb(m, version)
-                try die()
+                if !found {
+                    m handle[Buf] = msg()
+                    bs(m, c"symbol ")
+                    bb(m, g.name)
+                    bs(m, c" references missing version node ")
+                    bb(m, version)
+                    try die()
+                }
             }
         }
     }
@@ -245,13 +252,17 @@ fn shared_output_prepare() void fails {
             id u32 = trunc[u32](i)
             g handle[GSym] = gsym(id)
             if g.has_res == 0 { continue }
-            key Bytes = {}
-            at u64 = sv_version(id, &key)
             local bool = false
-            if at != NONE64 {
-                local = vs_exact_local(bytes(key.p, at))
+            if ld.has_symver_at {
+                key Bytes = {}
+                at u64 = sv_version(id, &key)
+                if at != NONE64 {
+                    local = vs_exact_local(bytes(key.p, at))
+                } else {
+                    local = try vs_policy_gid(0, id, g.name) == 0
+                }
             } else {
-                local = try vs_policy(0, g.name) == 0
+                local = try vs_policy_gid(0, id, g.name) == 0
             }
             if local { g.res_vis = 2 }
         }
@@ -279,7 +290,7 @@ fn shared_output_prepare() void fails {
                     shared_output_add(f, i, id)
                 }
             } else if y.section == 0 && y.visibility == 0 && (!c.no_undefined || y.binding == 2) && g.imp == 0 {
-                if sv_at(y.name) != NONE64 {
+                if ld.has_symver_at && sv_at(y.name) != NONE64 {
                     m handle[Buf] = msg()
                     bb(m, o.path)
                     bs(m, c": undefined versioned symbol ")

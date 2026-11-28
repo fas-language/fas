@@ -58,13 +58,17 @@ fn relax_object(f u64) void {
     }
     if !candidate { return }
     ivs Vec[Iv] = {}
+    vec_reserve(&ivs, n)
+    ivs_sorted bool = true
     for k u64 in 0..n {
         r handle[Rel] = rel(o, k)
         w u64 = relocation_width(r.kind)
         if w == 0 || w == 99 { continue }
-        vec_push(&ivs, {(zext[u64](r.target) << 40) | r.offset, r.offset + w})
+        cur Iv = {(zext[u64](r.target) << 40) | r.offset, r.offset + w}
+        if ivs.n != 0 && iv_less(cur, vec_get(&ivs, ivs.n - 1)) { ivs_sorted = false }
+        vec_push(&ivs, cur)
     }
-    sort_vec[Iv, iv_less](&ivs)
+    if !ivs_sorted { sort_vec[Iv, iv_less](&ivs) }
     minus4 u64 = 0xfffffffffffffffc
     copied bool = false
     data addr = o.data

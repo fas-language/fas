@@ -10,16 +10,41 @@ struct Intern {
     arena Arena
 }
 
-// the id of `s`, adding a copy of it when it is new
-fn intern(t handle[Intern], s Bytes) u32 {
-    id u32 = map_get(&t.ids, s) catch {
-        dup Bytes = bytes_dup(&t.arena, s)
-        fresh u32 = trunc[u32](t.names.n)
-        vec_push(&t.names, dup)
-        r bool = map_put(&t.ids, dup, fresh)
-        return fresh
+// the id of `s` with precomputed hash `raw_h`, adding a copy of it when it is new
+fn intern_hashed(t handle[Intern], s Bytes, raw_h u64) u32 {
+    m handle[Map[Bytes, u32, bytes_hash, bytes_eq]] = &t.ids
+    if (m.n + 1) * 4 > m.cap * 3 { map_grow(m) }
+    h u64 = map_slot_hash(raw_h)
+    mask usize = m.cap - 1
+    i usize = h & mask
+    while true {
+        sh u64 = m.slots[MapSlot[Bytes, u32], i].hash
+        if sh == 0 {
+            dup Bytes = bytes_dup(&t.arena, s)
+            fresh u32 = trunc[u32](t.names.n)
+            vec_push(&t.names, dup)
+            m.slots[MapSlot[Bytes, u32], i].hash = h
+            m.slots[MapSlot[Bytes, u32], i].key = dup
+            m.slots[MapSlot[Bytes, u32], i].val = fresh
+            m.n += 1
+            return fresh
+        }
+        if sh == h && bytes_eq(m.slots[MapSlot[Bytes, u32], i].key, s) {
+            return m.slots[MapSlot[Bytes, u32], i].val
+        }
+        i = (i + 1) & mask
     }
-    return id
+    unreachable()
+}
+
+// the id of `s`, adding a copy of it when it is new (single probe)
+fn intern(t handle[Intern], s Bytes) u32 {
+    return intern_hashed(t, s, bytes_hash(s))
+}
+
+fn intern_reserve(t handle[Intern], count usize) void {
+    map_reserve(&t.ids, count)
+    vec_reserve(&t.names, count)
 }
 
 // the id of `s`, or NotFound when it was never interned

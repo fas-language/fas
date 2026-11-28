@@ -74,6 +74,7 @@ struct GSym {
     // the runtime import (Resolver.imports, by name): 0 for none, else
     // its index + 1 in imps
     imp u32
+    dynstr_off u32
 }
 
 
@@ -119,14 +120,19 @@ fn gsym(id u32) handle[GSym] {
     return vec_at(&ld.gsyms, zext[u64](id))
 }
 
-// the state of `name`, created in first-use order (the OCaml `order`)
-fn get(name Bytes) u32 {
-    id u32 = intern(&ld.names, name)
+// the state of `name` with precomputed hash, created in first-use order
+fn get_hashed(name Bytes, h u64) u32 {
+    id u32 = intern_hashed(&ld.names, name, h)
     if zext[u64](id) == ld.gsyms.n {
         g handle[GSym] = vec_add(&ld.gsyms)
         g.name = name
     }
     return id
+}
+
+// the state of `name`, created in first-use order (the OCaml `order`)
+fn get(name Bytes) u32 {
+    return get_hashed(name, bytes_hash(name))
 }
 
 fn find(name Bytes) u32 {
@@ -303,6 +309,8 @@ fn input_read(path Bytes, max_size u64) Bytes fails {
 struct Snapshot {
     real Bytes
     data Bytes
+    dev u64
+    ino u64
 }
 
 // every input path in the order the inputs were read (File_io's on_input)
@@ -435,14 +443,17 @@ fn read_input(path Bytes, whole bool, as_needed bool, depth u64, scripts handle[
     vec_push(&ld.expanded, path)
     rt PhaseStart = {}
     phase_begin(PH_READ, &rt)
-    real Buf = {}
-    ld_realpath(path, &real) catch e { try input_die_io(c"realpath", path, e) }
     max_size u64 = umin(MAX_FILE_SIZE, MAX_INPUT_BYTES - ld.input_bytes)
     data Bytes = bytes_empty()
     found bool = false
-    for k u64 in 0..ld.snapshots.n {
-        sn handle[Snapshot] = vec_at(&ld.snapshots, k)
-        if bytes_eq(sn.real, buf_bytes(&real)) {
+    vdata Bytes = {}
+    if ld_vfs_get(path, &vdata) {
+        real Buf = {}
+        ld_realpath(path, &real) catch e { try input_die_io(c"realpath", path, e) }
+        rb Bytes = buf_bytes(&real)
+        sn_a addr = map_val_addr(&ld.snapshot_map, rb)
+        if sn_a != null {
+            sn handle[Snapshot] = vec_at(&ld.snapshots, zext[u64](sn_a[u32]))
             data = sn.data
             found = true
             if data.n > max_size {
@@ -454,16 +465,102 @@ fn read_input(path Bytes, whole bool, as_needed bool, depth u64, scripts handle[
                 try input_die()
             }
             stat_add(ST_INPUT_READ_CACHE_HITS, 1)
-            break
+        } else {
+            if vdata.n > max_size {
+                m handle[Buf] = msg()
+                bb(m, path)
+                bs(m, c": input exceeds ")
+                bu(m, max_size)
+                bs(m, c" byte limit or remaining input budget")
+                try input_die()
+            }
+            data = vdata
+            sn_idx u32 = trunc[u32](ld.snapshots.n)
+            sn handle[Snapshot] = vec_add(&ld.snapshots)
+            sn.real = nul_dup(real.p, real.n)
+            sn.data = data
+            map_put(&ld.snapshot_map, sn.real, sn_idx)
+        }
+        buf_free(&real)
+    } else {
+        fd i32 = os_open(path.p, O_RDONLY | O_NONBLOCK, 0) catch -1
+        if fd < 0 {
+            // Fall back to ld_realpath so missing/unreadable paths report the exact realpath diagnostic.
+            real Buf = {}
+            ld_realpath(path, &real) catch e { try input_die_io(c"realpath", path, e) }
+            buf_free(&real)
+            fd = os_open(path.p, O_RDONLY | O_NONBLOCK, 0) catch e {
+                try input_die_io(c"open", path, e)
+                return
+            }
+        }
+        st Stat = {}
+        os_fstat(fd, &st) catch e {
+            os_close(fd)
+            try input_die_io(c"fstat", bytes_empty(), e)
+        }
+        if (st.mode & S_IFMT) == S_IFDIR {
+            os_close(fd)
+            m handle[Buf] = msg()
+            bs(m, c"in_channel_of_descr: : Invalid argument")
+            try input_die()
+        }
+        if (st.mode & S_IFMT) != S_IFREG {
+            os_close(fd)
+            m handle[Buf] = msg()
+            bb(m, path)
+            bs(m, c": input must be a regular file")
+            try input_die()
+        }
+        ino_key u64 = hash_mix(st.dev ^ (st.ino * 0x9e3779b97f4a7c15))
+        ia addr = map_val_addr(&ld.snapshot_ino, ino_key)
+        if ia != null {
+            sn handle[Snapshot] = vec_at(&ld.snapshots, zext[u64](ia[u32]))
+            if sn.dev == st.dev && sn.ino == st.ino {
+                os_close(fd)
+                data = sn.data
+                found = true
+                if data.n > max_size {
+                    m handle[Buf] = msg()
+                    bb(m, path)
+                    bs(m, c": input exceeds ")
+                    bu(m, max_size)
+                    bs(m, c" byte limit or remaining input budget")
+                    try input_die()
+                }
+                stat_add(ST_INPUT_READ_CACHE_HITS, 1)
+            }
+        }
+        if !found {
+            size u64 = bitcast[u64](st.size)
+            if size > max_size {
+                os_close(fd)
+                m handle[Buf] = msg()
+                bb(m, path)
+                bs(m, c": input exceeds ")
+                bu(m, max_size)
+                bs(m, c" byte limit or remaining input budget")
+                try input_die()
+            }
+            p addr = null
+            if size != 0 {
+                p = os_mmap(null, size, PROT_READ, MAP_PRIVATE, fd, 0) catch e {
+                    os_close(fd)
+                    try input_die_io(c"read", path, e)
+                    return
+                }
+                ld_track_mmap(p, size)
+            }
+            os_close(fd)
+            data = bytes(p, size)
+            sn_idx u32 = trunc[u32](ld.snapshots.n)
+            sn handle[Snapshot] = vec_add(&ld.snapshots)
+            sn.data = data
+            sn.dev = st.dev
+            sn.ino = st.ino
+            if ia == null { map_put(&ld.snapshot_ino, ino_key, sn_idx) }
         }
     }
-    if !found {
-        data = try input_read(path, max_size)
-        sn handle[Snapshot] = vec_add(&ld.snapshots)
-        sn.real = nul_dup(real.p, real.n)
-        sn.data = data
-    }
-    buf_free(&real)
     phase_end(PH_READ, &rt)
     ld.input_bytes += data.n
     stat_add(ST_INPUT_FILES, 1)
@@ -709,6 +806,13 @@ fn process_range(b u64, e u64) void fails {
 // Moves the staged input objects aside and adds the objects in the OCaml
 // linker's order: inputs and extracted members as the walk reaches them.
 fn process_inputs() void fails {
+    staged_n u64 = ld.nobj
+    est_syms u64 = 0
+    for f u64 in 0..staged_n { est_syms += zext[u64](obj(f).nsym) }
+    if est_syms > 256 {
+        intern_reserve(&ld.names, est_syms)
+        vec_reserve(&ld.gsyms, est_syms)
+    }
     ld.staged_objs = ld.objs
     ld.staged_lxs = ld.lxs
     ld.objs = heap_alloc_zeroed(MAX_OBJECTS * sizeof[Obj])
@@ -761,11 +865,15 @@ fn add_object(f u64) void fails {
     stat_add(ST_RELOCATIONS, zext[u64](o.nrel))
     l.gid = heap_alloc_zeroed(zext[u64](o.nsym) * 4 + 4)
     c handle[Config] = config()
+    if o.has_tls_rel != 0 { ld.has_tls = true }
     for index u64 in 0..zext[u64](o.nsym) {
         y handle[Sym] = sym(o, index)
+        if y.kind == 10 { ld.has_ifunc = true }
+        if y.kind == 6 { ld.has_tls = true }
         l.gid[u32, index] = NONE
         if y.binding == 0 { continue }
-        id u32 = get(y.name)
+        if !ld.has_symver_at && bytes_contains(y.name, 64) { ld.has_symver_at = true }
+        id u32 = if y.hash != 0 { get_hashed(y.name, y.hash) } else { get(y.name) }
         l.gid[u32, index] = id
         s handle[GSym] = gsym(id)
         if visibility_rank(y.visibility) > visibility_rank(s.visibility) { s.visibility = y.visibility }
@@ -996,6 +1104,7 @@ fn resolve() void fails {
                         p.size = ex.size
                         p.library = trunc[u32](lib_idx)
                         p.kind = ex.kind
+                        if ex.kind == 6 { ld.has_tls = true }
                         p.binding = if s.strong != 0 { 1 } else { 2 }
                         p.visibility = s.visibility
                         p.is_default = if ex.is_default { 1 } else { 0 }

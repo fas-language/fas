@@ -150,6 +150,7 @@ fn tls_validate() void fails {
         }
         if ld.tls_template { break }
     }
+    if !ld.tls_template && !ld.has_tls { return }
     ld_pool_for(ld.nobj, 1, &tls_validate_job, null)
     for f u64 in 0..ld.nobj {
         if lx(f).status != 0 { try die_buf(&obj(f).msg) }

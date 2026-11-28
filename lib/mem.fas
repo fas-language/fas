@@ -171,7 +171,14 @@ fn heap_alloc_plain(n usize) addr {
 
 // `n` zeroed bytes.
 fn heap_alloc_zeroed(n usize) addr {
-    p addr = heap_alloc(n)
+    r handle[Region] = current_region
+    if r != null {
+        block addr = arena_alloc(&r.arena, n + 16, 16)
+        block[u64, 0] = HEAP_REGION
+        block[u64, 1] = n
+        return block + 16
+    }
+    p addr = heap_alloc_plain(n)
     // a large block is always a fresh mapping, which the kernel has
     // zeroed; clearing it again would touch every page up front
     if n <= HEAP_SMALL_MAX { mem_set(p, 0, n) }
@@ -217,7 +224,22 @@ fn heap_realloc(p addr, n usize) addr {
         return q + 16
     }
     // Growing an ordinary heap block must not tie it to a temporary region.
-    q addr = if (p - 16)[u64] == HEAP_REGION { heap_alloc(n) } else { heap_alloc_plain(n) }
+    if (p - 16)[u64] == HEAP_REGION {
+        r handle[Region] = current_region
+        if r != null && r.arena.chunk != null && p + have == r.arena.chunk + r.arena.used {
+            delta usize = n - have
+            if r.arena.used + delta <= r.arena.cap {
+                r.arena.used += delta
+                r.arena.total += delta
+                (p - 16)[u64, 1] = n
+                return p
+            }
+        }
+        q addr = heap_alloc(n)
+        mem_copy(q, p, if have < n { have } else { n })
+        return q
+    }
+    q addr = heap_alloc_plain(n)
     mem_copy(q, p, if have < n { have } else { n })
     heap_free(p)
     return q
@@ -261,8 +283,10 @@ struct Arena {
 }
 
 fn arena_new_chunk(a handle[Arena], need usize) void {
-    size usize = if need + 16 > ARENA_CHUNK { mem_round_pages(need + 16) } else { ARENA_CHUNK }
+    chunk_sz usize = if a.total >= ARENA_CHUNK { 4194304 } else { ARENA_CHUNK }
+    size usize = if need + 16 > chunk_sz { mem_round_pages(need + 16) } else { chunk_sz }
     c addr = mem_pages(size)
+    if size >= 2097152 && need <= 4194304 { os_madvise(c, size, MADV_HUGEPAGE) }
     c[addr, 0] = a.chunk
     c[u64, 1] = size
     a.chunk = c

@@ -84,18 +84,60 @@ fn combined_name(s handle[Sec]) Bytes {
     if (s.flags & 0x400) != 0 { return none }
     iname addr = init_name(s.kind)
     if iname != null { return bytes_c(iname) }
-    if registry_eligible(s) { return s.name }
-    if s.kind == 1 && (s.flags & 6) == 6 && (bytes_is(s.name, c".text") || bytes_prefix(s.name, c".text.")) {
-        return bytes_c(c".text")
+    n Bytes = s.name
+    if n.n == 0 { return none }
+    if n.p[u8, 0] != 46 {
+        if registry_eligible(s) { return n }
+        return none
     }
-    if (s.flags & 2) != 0 && (s.kind == 1 || s.kind == 8) && conventional(s.name) { return s.name }
-    if bytes_is(s.name, c".init") || bytes_is(s.name, c".fini") || bytes_is(s.name, c".eh_frame") { return s.name }
+    if n.n < 2 { return none }
+    c1 u8 = n.p[u8, 1]
+    if c1 == 116 { // 't': .text / .text.*
+        if s.kind == 1 && (s.flags & 6) == 6 && n.n >= 5 && mem_eq(n.p, c".text", 5) && (n.n == 5 || n.p[u8, 5] == 46) {
+            return bytes_c(c".text")
+        }
+        return none
+    }
+    if c1 == 100 { // 'd': .data
+        if (s.flags & 2) != 0 && (s.kind == 1 || s.kind == 8) && n.n == 5 && mem_eq(n.p, c".data", 5) { return n }
+        return none
+    }
+    if c1 == 114 { // 'r': .rodata
+        if (s.flags & 2) != 0 && (s.kind == 1 || s.kind == 8) && n.n == 7 && mem_eq(n.p, c".rodata", 7) { return n }
+        return none
+    }
+    if c1 == 98 { // 'b': .bss
+        if (s.flags & 2) != 0 && (s.kind == 1 || s.kind == 8) && n.n == 4 && mem_eq(n.p, c".bss", 4) { return n }
+        return none
+    }
+    if c1 == 101 { // 'e': .eh_frame
+        if n.n == 9 && mem_eq(n.p, c".eh_frame", 9) { return n }
+        return none
+    }
+    if c1 == 105 { // 'i': .init
+        if n.n == 5 && mem_eq(n.p, c".init", 5) { return n }
+        return none
+    }
+    if c1 == 102 { // 'f': .fini
+        if n.n == 5 && mem_eq(n.p, c".fini", 5) { return n }
+        return none
+    }
+    if c1 == 115 { // 's': .sdata / .sbss
+        if (s.flags & 2) != 0 && (s.kind == 1 || s.kind == 8) &&
+            ((n.n == 6 && mem_eq(n.p, c".sdata", 6)) || (n.n == 5 && mem_eq(n.p, c".sbss", 5))) { return n }
+        return none
+    }
     return none
 }
 
 fn conventional(n Bytes) bool {
-    return bytes_is(n, c".data") || bytes_is(n, c".rodata") || bytes_is(n, c".bss") ||
-        bytes_is(n, c".sdata") || bytes_is(n, c".sbss")
+    if n.n < 4 || n.p[u8, 0] != 46 { return false }
+    c1 u8 = n.p[u8, 1]
+    if c1 == 100 { return n.n == 5 && mem_eq(n.p, c".data", 5) }
+    if c1 == 114 { return n.n == 7 && mem_eq(n.p, c".rodata", 7) }
+    if c1 == 98 { return n.n == 4 && mem_eq(n.p, c".bss", 4) }
+    if c1 == 115 { return (n.n == 6 && mem_eq(n.p, c".sdata", 6)) || (n.n == 5 && mem_eq(n.p, c".sbss", 5)) }
+    return false
 }
 
 fn init_priority_of(x u64) u64 {
@@ -164,7 +206,8 @@ fn selectable(f u64, s handle[Sec], k u64) bool {
         ok = kind == 3 || kind == 4 || kind == 5 || kind == 6 || kind == 11 || kind == 0x6fffffff ||
             kind == 0x6ffffffe || kind == 0x6ffffffd || kind == 0x6ffffff6
     }
-    return ok && kept(f, k) && lx(f).alias[u64, k] == 0 && !bytes_is(s.name, c".note.GNU-stack")
+    if !ok || !kept(f, k) || lx(f).alias[u64, k] != 0 { return false }
+    return !(s.name.n == 15 && mem_eq(s.name.p, c".note.GNU-stack", 15))
 }
 
 fn class_of(s handle[Sec]) u64 {
@@ -226,26 +269,9 @@ fn is_relro(s handle[Sec]) bool {
         bytes_is(n, c".data.rel.ro") || bytes_prefix(n, c".data.rel.ro.")
 }
 
-fn layout_class(wanted u64, flags u64, cursor u64) u64 fails {
-    sel Vec[u64] = {}
-    sh handle[Vec[u64]] = &sel
-    // RELRO sections first, keeping selection order otherwise (stable)
-    has_relro bool = false
-    for pass u64 in 0..2 {
-        for f u64 in 0..ld.nobj {
-            o handle[Obj] = obj(f)
-            for k u64 in 0..zext[u64](o.nsec) {
-                s handle[Sec] = sec(o, k)
-                if (s.flags & 2) != 0 && class_of(s) == wanted && selectable(f, s, k) {
-                    r bool = is_relro(s)
-                    if r { has_relro = true }
-                    if !ld.lay_relro || r == (pass == 0) { vec_push(sh, pk(f, k)) }
-                }
-            }
-        }
-        if !ld.lay_relro { break }
-    }
+fn layout_class_bucket(wanted u64, flags u64, cursor u64, sh handle[Vec[u64]], relro_count u64) u64 fails {
     if sh.n == 0 { return cursor }
+    has_relro bool = relro_count != 0
     alignment u64 = ld.lay_page
     for i u64 in 0..sh.n { alignment = umax(alignment, pk_section(vec_get(sh, i)).alignment) }
     start u64 = try out_align(cursor, alignment)
@@ -256,7 +282,7 @@ fn layout_class(wanted u64, flags u64, cursor u64) u64 fails {
     for i u64 in 0..sh.n {
         x u64 = vec_get(sh, i)
         s handle[Sec] = pk_section(x)
-        if has_relro && !ld.has_relro_seg && !is_relro(s) { cursor = try end_relro(start, cursor) }
+        if has_relro && !ld.has_relro_seg && i >= relro_count { cursor = try end_relro(start, cursor) }
         if s.kind == 8 { continue }
         id u32 = g.gid.p[u32, i]
         if id != NONE {
@@ -365,7 +391,6 @@ fn layout_class(wanted u64, flags u64, cursor u64) u64 fails {
     sg.file_size = file_end - start
     sg.memory_size = memory_end - start
     sg.alignment = alignment
-    vec_free(sh)
     vec_free(&gr.gid)
     vec_free(&gr.first)
     vec_free(&gr.members)
@@ -386,25 +411,53 @@ fn end_relro(start u64, cursor u64) u64 fails {
 }
 
 fn layout_make() void fails {
-    for f u64 in 0..ld.nobj {
-        l handle[Lx] = lx(f)
-        l.place = heap_alloc_zeroed(zext[u64](obj(f).nsec) * sizeof[Place] + sizeof[Place])
-    }
-    cursor u64 = ld.lay_page
-    cursor = try layout_class(1, 5, cursor)
-    cursor = try layout_class(0, 4, cursor)
-    cursor = try layout_class(2, 6, cursor)
-
-    // non-allocatable sections, grouped by (name, kind, flags, entsize) in
-    // first-seen order; a contribution's address is its offset in the group
+    cls_rx Vec[u64] = {}
+    cls_ro Vec[u64] = {}
+    cls_rw_relro Vec[u64] = {}
+    cls_rw_other Vec[u64] = {}
     sel Vec[u64] = {}
     for f u64 in 0..ld.nobj {
         o handle[Obj] = obj(f)
+        l handle[Lx] = lx(f)
+        l.place = heap_alloc_zeroed(zext[u64](o.nsec) * sizeof[Place] + sizeof[Place])
         for k u64 in 0..zext[u64](o.nsec) {
             s handle[Sec] = sec(o, k)
-            if (s.flags & 2) == 0 && selectable(f, s, k) { vec_push(&sel, pk(f, k)) }
+            if !selectable(f, s, k) { continue }
+            x u64 = pk(f, k)
+            if (s.flags & 2) == 0 {
+                vec_push(&sel, x)
+            } else if (s.flags & 4) != 0 {
+                vec_push(&cls_rx, x)
+            } else if (s.flags & 1) != 0 {
+                if ld.lay_relro && is_relro(s) {
+                    vec_push(&cls_rw_relro, x)
+                } else {
+                    vec_push(&cls_rw_other, x)
+                }
+            } else {
+                vec_push(&cls_ro, x)
+            }
         }
     }
+    rw_relro_n u64 = cls_rw_relro.n
+    if cls_rw_other.n != 0 {
+        vec_reserve(&cls_rw_relro, rw_relro_n + cls_rw_other.n)
+        mem_copy(cls_rw_relro.p + rw_relro_n * 8, cls_rw_other.p, cls_rw_other.n * 8)
+        cls_rw_relro.n = rw_relro_n + cls_rw_other.n
+    }
+    vec_free(&cls_rw_other)
+    vec_reserve(&ld.content, cls_rx.n + cls_ro.n + cls_rw_relro.n + sel.n + 16)
+
+    cursor u64 = ld.lay_page
+    cursor = try layout_class_bucket(1, 5, cursor, &cls_rx, 0)
+    vec_free(&cls_rx)
+    cursor = try layout_class_bucket(0, 4, cursor, &cls_ro, 0)
+    vec_free(&cls_ro)
+    cursor = try layout_class_bucket(2, 6, cursor, &cls_rw_relro, rw_relro_n)
+    vec_free(&cls_rw_relro)
+
+    // non-allocatable sections, grouped by (name, kind, flags, entsize) in
+    // first-seen order; a contribution's address is its offset in the group
     keys GTab = {}
     gid Vec[u32] = {}
     ngroups u32 = 0

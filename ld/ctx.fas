@@ -49,9 +49,15 @@ struct Ld {
     vs_rules Vec[VsRule]
     vs_cache0 BytesU32Map
     vs_cache1 BytesU32Map
+    vs_gid_cache0 addr
+    vs_gid_cache1 addr
+    vs_gid_cap u64
     vs_work arr[2, u64]
     vs_locals BytesU32Map
     vs_globals BytesU32Map
+    vs_exact_rule BytesU32Map
+    vs_wild_rules Vec[u32]
+    vs_pat_bytes u64
     vs_data Bytes
     vs_pos u64
     vs_count u64
@@ -78,6 +84,8 @@ struct Ld {
     parse_seq u64
     reading bool                // the inputs are being read (objects staged)
     snapshots Vec[Snapshot]
+    snapshot_map BytesU32Map
+    snapshot_ino U64Map
     input_bytes u64
     file_count u64
     expanded Vec[Bytes]
@@ -96,6 +104,9 @@ struct Ld {
     ldirs Vec[Bytes]
     symbol_total u64
     relocation_total u64
+    has_ifunc bool
+    has_symver_at bool
+    has_tls bool
     signatures Vec[Bytes]
     signature_index KeyIndex
     partial bool
@@ -168,9 +179,7 @@ struct Ld {
     lc_members Vec[u64]         // every array's sections, array after array
     lc_array_ends Vec[u64]      // per array: the end of its members
     ds_buf Buf
-    ds_names Vec[Bytes]
-    ds_offsets Vec[u32]
-    ds_index KeyIndex
+    ds_map BytesU32Map
 
     // ld/layout.fas — output section & segment layout
     headers Vec[OutSec]
@@ -192,6 +201,10 @@ struct Ld {
     values addr                 // Values per object
     image addr
     image_size u64
+    out_fd i32
+    out_mode u32
+    out_tmp Buf
+    out_discard bool
     emit_start PhaseStart
 
     // ld/map.fas — -Map output buffer
@@ -221,6 +234,7 @@ fn ld_init(ctx handle[Ld]) void {
     ctx.dyn_file = NONE64
     ctx.got_file = NONE64
     ctx.lay_base = LAYOUT_BASE
+    ctx.out_fd = -1
 }
 
 // ---------- worker pool dispatch ----------
@@ -244,7 +258,10 @@ fn ld_job_run(arg addr, b usize, e usize, worker u32) void {
 // Runs a parallel job on ld.pool, publishing `ld` to each worker via pool_for_init.
 fn ld_pool_for(n usize, grain usize, f addr, ctx addr) void {
     j LdJob = { ld, f, ctx }
+    was_st bool = heap_single_threaded
+    if !ld.ld_api_active && ld.pool != null && ld.pool.workers > 1 { heap_single_threaded = false }
     pool_for_init(ld.pool, n, grain, &ld_job_run, &j, &ld_worker_init)
+    if !ld.ld_api_active { heap_single_threaded = was_st }
 }
 
 // ---------- input mmap tracking ----------
