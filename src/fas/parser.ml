@@ -313,6 +313,59 @@ module P = struct
       ~end_offset:(max first.Span.end_offset last.Span.end_offset)
       ~line:first.Span.line ~column:first.Span.column
 
+  (* Adjacent string literals in an expression join into one string, even
+     across lines, so long text can be written one line per piece. The prefix
+     belongs to the whole joined string and is written only on the first
+     piece: `c"a\n" "b\n"` is one C string with one NUL at the end. A prefix
+     on a later piece would read as several C strings, so it is an error.
+     Only whitespace, newlines and comments may sit between the pieces. The
+     join lives here, not in the lexer, because `use "C" "x.h"` takes two
+     separate strings. [p] is just past the first piece. *)
+  let join_string_pieces p prefix first first_span =
+    let last = Array.length p.tokens - 1 in
+    let rec skip i =
+      if i < last && p.tokens.(i).Token.kind = Token.Newline then skip (i + 1) else i
+    in
+    let prefixed_error (token : Token.t) c =
+      let message =
+        match prefix with
+        | None ->
+            Printf.sprintf
+              "a joined string takes its prefix only on the first piece; move this `%c` to \
+               the first piece"
+              c
+        | Some first_prefix ->
+            Printf.sprintf
+              "a joined string takes its prefix only on the first piece; remove this `%c` \
+               (the `%c` on the first piece already applies to the whole string)"
+              c first_prefix
+      in
+      let sp = token.Token.span in
+      Error
+        [
+          Diag.error
+            (Span.make ~file:sp.Span.file ~start_offset:sp.Span.start_offset
+               ~end_offset:(sp.Span.start_offset + 1) ~line:sp.Span.line
+               ~column:sp.Span.column)
+            message;
+        ]
+    in
+    let rec go buffer sp =
+      let i = skip p.pos in
+      let token = p.tokens.(i) in
+      match token.Token.kind with
+      | Token.String piece ->
+          Buffer.add_string buffer piece;
+          p.pos <- i + 1;
+          go buffer (join_spans sp token.span)
+      | Token.CString _ -> prefixed_error token 'c'
+      | Token.BString _ -> prefixed_error token 'b'
+      | _ -> Ok (Buffer.contents buffer, sp)
+    in
+    let buffer = Buffer.create (String.length first) in
+    Buffer.add_string buffer first;
+    go buffer first_span
+
   let extent p (start : Span.t) =
     let rec last i =
       if i < 0 then start
@@ -2065,7 +2118,18 @@ module P = struct
     skip_newlines p;
     if not (eat p Token.Kw_else) then
       let close = p.tokens.(p.pos - 1).Token.span in
-      Error [ Diag.error close "if-expression requires an `else` branch" ]
+      (* Only an `if` in value position gets here (after `return`, `=`, an
+         operator or an argument), so say why the `else` is needed and how
+         to write the statement form the user often meant. *)
+      Error
+        [
+          Diag.error close
+            ~help:
+              "this `if` produces a value, so it needs a value for when the condition \
+               is false too; to act only when it holds, use an `if` statement: \
+               `if cond { return x }`"
+            "an `if` used as a value needs an `else` branch";
+        ]
     else (
       skip_newlines p;
       let* no = if at p Token.Kw_if then if_expression p else if_expression_branch p in
@@ -2463,14 +2527,17 @@ module P = struct
     | Token.String s ->
         let sp = span p in
         ignore (bump p);
+        let* s, sp = join_string_pieces p None s sp in
         Ok (Ast.String_lit (false, s, sp))
     | Token.CString s ->
         let sp = span p in
         ignore (bump p);
+        let* s, sp = join_string_pieces p (Some 'c') s sp in
         Ok (Ast.String_lit (true, s, sp))
     | Token.BString s ->
         let sp = span p in
         ignore (bump p);
+        let* s, sp = join_string_pieces p (Some 'b') s sp in
         Ok (Ast.Byte_string (s, sp))
     | Token.Dot
       when match ((peek_n p 1).kind, (peek_n p 2).kind) with

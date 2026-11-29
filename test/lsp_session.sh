@@ -516,7 +516,7 @@ def fresh_header_cut():
         flatten(symbols) == HEADER_CUT_FRESH_SYMBOLS,
         "fresh header cut sdl symbols %r" % (flatten(symbols),),
     )
-    expect_first_error(s, SDL_PATH, "unterminated string literal", 2, 13, 2, 14)
+    expect_first_error(s, SDL_PATH, "unterminated string literal", 0, 8, 0, 9)
     expect(s.call("shutdown") is None, "fresh header cut shutdown did not return null")
     s.finish(0)
 
@@ -580,7 +580,7 @@ def run():
     check_probes(s, texts, HEADER_CUT_PROBES, "header cut")
     symbols = s.call("textDocument/documentSymbol", {"textDocument": {"uri": uri(SDL_PATH)}})
     expect(flatten(symbols) == HEADER_CUT_SYMBOLS, "header cut sdl symbols %r" % (flatten(symbols),))
-    expect_first_error(s, SDL_PATH, "unterminated string literal", 2, 13, 2, 14)
+    expect_first_error(s, SDL_PATH, "unterminated string literal", 0, 8, 0, 9)
     fresh_header_cut()
 
     texts[SDL_PATH] = SDL_TEXT

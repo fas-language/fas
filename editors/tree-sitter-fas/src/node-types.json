@@ -25,6 +25,10 @@
           "named": true
         },
         {
+          "type": "bstring",
+          "named": true
+        },
+        {
           "type": "c_dereference",
           "named": true
         },
@@ -74,6 +78,10 @@
         },
         {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "joined_string",
           "named": true
         },
         {
@@ -131,6 +139,10 @@
           "named": true
         },
         {
+          "type": "bstring",
+          "named": true
+        },
+        {
           "type": "c_dereference",
           "named": true
         },
@@ -183,6 +195,10 @@
           "named": true
         },
         {
+          "type": "joined_string",
+          "named": true
+        },
+        {
           "type": "null",
           "named": true
         },
@@ -231,6 +247,10 @@
         },
         {
           "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "bstring",
           "named": true
         },
         {
@@ -291,6 +311,10 @@
         },
         {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "joined_string",
           "named": true
         },
         {
@@ -395,6 +419,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "call_expression",
             "named": true
           },
@@ -435,6 +463,10 @@
             "named": true
           },
           {
+            "type": "joined_string",
+            "named": true
+          },
+          {
             "type": "null",
             "named": true
           },
@@ -462,6 +494,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "bstring",
             "named": true
           },
           {
@@ -514,6 +550,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -572,6 +612,10 @@
           "named": true
         },
         {
+          "type": "bstring",
+          "named": true
+        },
+        {
           "type": "c_dereference",
           "named": true
         },
@@ -621,6 +665,10 @@
         },
         {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "joined_string",
           "named": true
         },
         {
@@ -677,6 +725,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -722,6 +774,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -841,6 +897,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -886,6 +946,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -942,6 +1006,10 @@
         },
         {
           "type": "break_statement",
+          "named": true
+        },
+        {
+          "type": "bstring",
           "named": true
         },
         {
@@ -1022,6 +1090,10 @@
         },
         {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "joined_string",
           "named": true
         },
         {
@@ -1105,6 +1177,10 @@
           "named": true
         },
         {
+          "type": "bstring",
+          "named": true
+        },
+        {
           "type": "c_dereference",
           "named": true
         },
@@ -1166,6 +1242,10 @@
         },
         {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "joined_string",
           "named": true
         },
         {
@@ -1240,6 +1320,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -1285,6 +1369,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -1342,6 +1430,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -1387,6 +1479,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -1450,6 +1546,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "call_expression",
             "named": true
           },
@@ -1487,6 +1587,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -1535,6 +1639,10 @@
         },
         {
           "type": "break_statement",
+          "named": true
+        },
+        {
+          "type": "bstring",
           "named": true
         },
         {
@@ -1622,6 +1730,10 @@
           "named": true
         },
         {
+          "type": "joined_string",
+          "named": true
+        },
+        {
           "type": "labeled_statement",
           "named": true
         },
@@ -1685,6 +1797,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "call_expression",
             "named": true
           },
@@ -1722,6 +1838,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -1775,6 +1895,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -1824,6 +1948,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -1915,6 +2043,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -1967,6 +2099,10 @@
             "named": true
           },
           {
+            "type": "joined_string",
+            "named": true
+          },
+          {
             "type": "null",
             "named": true
           },
@@ -2011,6 +2147,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -2056,6 +2196,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -2097,6 +2241,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -2142,6 +2290,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -2303,6 +2455,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -2352,6 +2508,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -2408,6 +2568,10 @@
         },
         {
           "type": "break_statement",
+          "named": true
+        },
+        {
+          "type": "bstring",
           "named": true
         },
         {
@@ -2491,6 +2655,10 @@
           "named": true
         },
         {
+          "type": "joined_string",
+          "named": true
+        },
+        {
           "type": "labeled_statement",
           "named": true
         },
@@ -2569,6 +2737,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "call_expression",
             "named": true
           },
@@ -2606,6 +2778,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -2715,6 +2891,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -2764,6 +2944,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -2913,6 +3097,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -2962,6 +3150,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -3105,6 +3297,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "call_expression",
             "named": true
           },
@@ -3145,6 +3341,10 @@
             "named": true
           },
           {
+            "type": "joined_string",
+            "named": true
+          },
+          {
             "type": "null",
             "named": true
           },
@@ -3178,6 +3378,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "bstring",
             "named": true
           },
           {
@@ -3233,6 +3437,10 @@
             "named": true
           },
           {
+            "type": "joined_string",
+            "named": true
+          },
+          {
             "type": "null",
             "named": true
           },
@@ -3272,6 +3480,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "bstring",
             "named": true
           },
           {
@@ -3324,6 +3536,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -3373,6 +3589,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -3422,6 +3642,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -3776,6 +4000,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -3825,6 +4053,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -3911,6 +4143,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -3960,6 +4196,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -4001,6 +4241,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -4049,6 +4293,10 @@
             "named": true
           },
           {
+            "type": "joined_string",
+            "named": true
+          },
+          {
             "type": "null",
             "named": true
           },
@@ -4084,6 +4332,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "bstring",
             "named": true
           },
           {
@@ -4136,6 +4388,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -4183,6 +4439,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -4228,6 +4488,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -4295,6 +4559,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "call_expression",
             "named": true
           },
@@ -4335,6 +4603,10 @@
             "named": true
           },
           {
+            "type": "joined_string",
+            "named": true
+          },
+          {
             "type": "null",
             "named": true
           },
@@ -4348,6 +4620,29 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "joined_string",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "bstring",
+          "named": true
+        },
+        {
+          "type": "cstring",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -4506,6 +4801,10 @@
           "named": true
         },
         {
+          "type": "bstring",
+          "named": true
+        },
+        {
           "type": "c_dereference",
           "named": true
         },
@@ -4555,6 +4854,10 @@
         },
         {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "joined_string",
           "named": true
         },
         {
@@ -4647,6 +4950,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -4692,6 +4999,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -4733,6 +5044,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -4778,6 +5093,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -4879,6 +5198,10 @@
           "named": true
         },
         {
+          "type": "bstring",
+          "named": true
+        },
+        {
           "type": "c_dereference",
           "named": true
         },
@@ -4928,6 +5251,10 @@
         },
         {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "joined_string",
           "named": true
         },
         {
@@ -4992,6 +5319,10 @@
         },
         {
           "type": "struct_declaration",
+          "named": true
+        },
+        {
+          "type": "type_alias_declaration",
           "named": true
         },
         {
@@ -5071,6 +5402,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -5116,6 +5451,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -5173,6 +5512,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "call_expression",
             "named": true
           },
@@ -5213,6 +5556,10 @@
             "named": true
           },
           {
+            "type": "joined_string",
+            "named": true
+          },
+          {
             "type": "null",
             "named": true
           },
@@ -5222,6 +5569,56 @@
           },
           {
             "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "type_alias_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "address_type",
+            "named": true
+          },
+          {
+            "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "error_type",
+            "named": true
+          },
+          {
+            "type": "handle_type",
+            "named": true
+          },
+          {
+            "type": "named_type",
+            "named": true
+          },
+          {
+            "type": "primitive_type",
+            "named": true
+          },
+          {
+            "type": "vector_type",
             "named": true
           }
         ]
@@ -5242,6 +5639,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "bstring",
             "named": true
           },
           {
@@ -5290,6 +5691,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -5425,6 +5830,10 @@
           "named": true
         },
         {
+          "type": "bstring",
+          "named": true
+        },
+        {
           "type": "c_dereference",
           "named": true
         },
@@ -5482,6 +5891,10 @@
         },
         {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "joined_string",
           "named": true
         },
         {
@@ -5550,6 +5963,10 @@
             "named": true
           },
           {
+            "type": "bstring",
+            "named": true
+          },
+          {
             "type": "c_dereference",
             "named": true
           },
@@ -5602,6 +6019,10 @@
             "named": true
           },
           {
+            "type": "joined_string",
+            "named": true
+          },
+          {
             "type": "null",
             "named": true
           },
@@ -5643,6 +6064,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "bstring",
             "named": true
           },
           {
@@ -5691,6 +6116,10 @@
           },
           {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "joined_string",
             "named": true
           },
           {
@@ -5900,6 +6329,10 @@
     "named": false
   },
   {
+    "type": "bstring",
+    "named": true
+  },
+  {
     "type": "case",
     "named": false
   },
@@ -6065,11 +6498,19 @@
     "named": true
   },
   {
+    "type": "thread",
+    "named": false
+  },
+  {
     "type": "true",
     "named": false
   },
   {
     "type": "try",
+    "named": false
+  },
+  {
+    "type": "type",
     "named": false
   },
   {

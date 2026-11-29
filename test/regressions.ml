@@ -9006,10 +9006,27 @@ let () =
   syntax_pin "removed-question-token" removed_question 1
     (String.index removed_question '?' + 1)
     1 "Fas has no `?:`; write `if c { a } else { b }`";
+  (* An unclosed quote is reported on its own line, not paired with the
+     opening quote of a string on a later line. *)
+  syntax_pin "string-ends-at-line-end"
+    "fn f() addr {\n    a addr = c\"oops\n    return c\"--- n=%ld ---\\n\"\n}\n" 2 14 1
+    "unterminated string literal";
+  syntax_pin "string-escaped-newline-is-unterminated" "fn f() addr { return \"ab\\\n\" }\n"
+    1 22 1 "unterminated string literal";
+  (* Adjacent string literals join, across lines and comments; the prefix
+     is written once, on the first piece, and covers the whole string. *)
+  (* `b"ab" "cd"` filling an `arr[4, u8]` proves the pieces were joined. *)
+  ignore
+    (lower_of
+       "const A arr[4, u8] = b\"ab\"\n    \"cd\"\nfn f() addr {\n    return c\"a\\n\" // n\n        \"b\" /* x */ \"c\"\n}\n");
+  syntax_pin "string-join-prefix-only-first" "fn f() addr {\n    return c\"a\"\n        c\"b\"\n}\n"
+    3 9 1 "a joined string takes its prefix only on the first piece; remove this `c` (the `c` on the first piece already applies to the whole string)";
+  syntax_pin "string-join-prefix-moves-first" "fn f() addr { return \"a\" b\"b\" }\n" 1 26 1
+    "a joined string takes its prefix only on the first piece; move this `b` to the first piece";
   let missing_if_else = "fn f() i32 { return if true { 1 } }" in
   syntax_pin "if-expression-requires-else" missing_if_else 1
     (String.index missing_if_else '}' + 1)
-    1 "if-expression requires an `else` branch";
+    1 "an `if` used as a value needs an `else` branch";
   parse_error_message "if-expression-rejects-statements"
     "expected an expression, found `return`"
     "fn f() i32 { return if true { return 1 } else { 0 } }\n";
