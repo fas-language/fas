@@ -362,3 +362,57 @@ fn run[G fn(i32) i32 fails, H fn(u8)]() void { }
     (parameter_list)
     (primitive_type)
     (block)))
+
+================================================================================
+const assert and const blocks
+================================================================================
+
+const assert(sizeof[u64] == 8)
+const assert(N > 4, "N too small")
+const T arr[2, u32] = const {
+    T[0] = 1
+}
+
+fn f() i32 {
+    const assert(N > 0)
+    return 0
+}
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_assert
+    condition: (binary_expression
+      left: (index_expression
+        value: (identifier)
+        arguments: (bracket_arguments
+          (primitive_type)))
+      right: (integer)))
+  (const_assert
+    condition: (binary_expression
+      left: (identifier)
+      right: (integer))
+    message: (string))
+  (const_declaration
+    name: (identifier)
+    type: (array_type
+      (integer)
+      (primitive_type))
+    value: (const_block
+      body: (block
+        (assignment
+          target: (index_expression
+            value: (identifier)
+            arguments: (bracket_arguments
+              (integer)))
+          value: (integer)))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    result: (primitive_type)
+    body: (block
+      (const_assert
+        condition: (binary_expression
+          left: (identifier)
+          right: (integer)))
+      (return_statement
+        (integer)))))

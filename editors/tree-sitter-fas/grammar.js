@@ -125,6 +125,7 @@ module.exports = grammar({
         $.error_declaration,
         $.enum_declaration,
         $.type_alias_declaration,
+        $.const_assert,
       ),
 
     use_declaration: ($) =>
@@ -158,6 +159,23 @@ module.exports = grammar({
         NL,
         field('value', $._expression),
       ),
+
+    // `const assert(cond)` / `const assert(cond, "msg")`: a compile-time
+    // check, at top level or as a statement
+    const_assert: ($) =>
+      seq(
+        'const',
+        'assert',
+        '(',
+        NL,
+        field('condition', $._expression),
+        optional(seq(',', NL, field('message', $.string))),
+        NL,
+        ')',
+      ),
+
+    // `const { ... }`: a block run while compiling, as a constant's value
+    const_block: ($) => seq('const', field('body', $.block)),
 
     global_declaration: ($) =>
       seq(
@@ -298,6 +316,7 @@ module.exports = grammar({
         $.break_statement,
         $.continue_statement,
         $.fail_statement,
+        $.const_assert,
         $._expr,
       ),
 
@@ -576,6 +595,7 @@ module.exports = grammar({
         $.boolean,
         $.null,
         $.array_literal,
+        $.const_block,
         $.parenthesized_expression,
       ),
 
