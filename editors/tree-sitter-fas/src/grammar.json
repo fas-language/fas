@@ -70,6 +70,10 @@
         {
           "type": "SYMBOL",
           "name": "enum_declaration"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "type_alias_declaration"
         }
       ]
     },
@@ -284,6 +288,18 @@
       "type": "SEQ",
       "members": [
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "thread"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": "var"
         },
@@ -488,8 +504,37 @@
           "name": "name",
           "content": {
             "type": "SYMBOL",
+            "name": "_field_name"
+          }
+        },
+        {
+          "type": "FIELD",
+          "name": "type",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_type"
+          }
+        }
+      ]
+    },
+    "type_alias_declaration": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "type"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
             "name": "identifier"
           }
+        },
+        {
+          "type": "STRING",
+          "value": "="
         },
         {
           "type": "FIELD",
@@ -3516,6 +3561,14 @@
         },
         {
           "type": "SYMBOL",
+          "name": "bstring"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "joined_string"
+        },
+        {
+          "type": "SYMBOL",
           "name": "boolean"
         },
         {
@@ -3676,7 +3729,7 @@
               "name": "name",
               "content": {
                 "type": "SYMBOL",
-                "name": "identifier"
+                "name": "_field_name"
               }
             },
             {
@@ -4579,6 +4632,55 @@
         ]
       }
     },
+    "joined_string": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "string"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "cstring"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "bstring"
+            }
+          ]
+        },
+        {
+          "type": "REPEAT1",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_string_piece"
+          }
+        }
+      ]
+    },
+    "_string_piece": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "STRING",
+              "value": "\n"
+            }
+          },
+          {
+            "type": "SYMBOL",
+            "name": "string"
+          }
+        ]
+      }
+    },
     "string": {
       "type": "TOKEN",
       "content": {
@@ -4628,6 +4730,47 @@
           {
             "type": "STRING",
             "value": "c\""
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "PATTERN",
+                  "value": "[^\"\\\\]"
+                },
+                {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "PATTERN",
+                      "value": "\\\\x[0-9A-Fa-f]{2}"
+                    },
+                    {
+                      "type": "PATTERN",
+                      "value": "\\\\[nrt\\\\'\"0]"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "\""
+          }
+        ]
+      }
+    },
+    "bstring": {
+      "type": "TOKEN",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "b\""
           },
           {
             "type": "REPEAT",
@@ -4733,6 +4876,13 @@
     ],
     [
       "if_statement"
+    ],
+    [
+      "_primary",
+      "joined_string"
+    ],
+    [
+      "joined_string"
     ]
   ],
   "precedences": [],

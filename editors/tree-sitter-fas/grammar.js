@@ -106,6 +106,8 @@ module.exports = grammar({
     [$._simple_statement, $._expression],
     [$._sep, $.if_expression],
     [$.if_statement],
+    [$._primary, $.joined_string],
+    [$.joined_string],
   ],
 
   rules: {
@@ -573,6 +575,7 @@ module.exports = grammar({
         $.string,
         $.cstring,
         $.bstring,
+        $.joined_string,
         $.boolean,
         $.null,
         $.array_literal,
@@ -659,6 +662,15 @@ module.exports = grammar({
       ),
 
     character: (_) => token(seq("'", choice(char_char, escape), "'")),
+
+    // Adjacent literals join into one string, even across lines; the prefix
+    // is written only on the first piece and covers the whole string.
+    joined_string: ($) =>
+      seq(choice($.string, $.cstring, $.bstring), repeat1($._string_piece)),
+
+    // Each joined piece adds dynamic precedence, so the parse that joins the
+    // most pieces wins over one that splits off a bare string statement.
+    _string_piece: ($) => prec.dynamic(1, seq(NL, $.string)),
 
     string: (_) => token(seq('"', repeat(choice(string_char, escape)), '"')),
 
