@@ -29,6 +29,7 @@
   "break"
   "continue"
   "const"
+  "assert"
   "var"
   "struct"
   "extern"
