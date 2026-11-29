@@ -40,6 +40,11 @@ let lex ?(limits = Limits.default) source =
       (Source.span source ~start_offset:offset ~end_offset:(min n (offset + 1)))
       message
   in
+  let unterminated_string offset =
+    diagnostic offset
+      ~help:"a string literal must end on the line it starts; write `\\n` for a newline"
+      "unterminated string literal"
+  in
   let at_line_end offset =
     offset >= n
     || text.[offset] = '\n'
@@ -345,12 +350,17 @@ let lex ?(limits = Limits.default) source =
         || ((c = 'c' || c = 'b') && offset + 1 < n && text.[offset + 1] = '"')
       then
         let string_start = if c = 'c' || c = 'b' then offset + 1 else offset in
+        (* A string literal ends on its own line. Letting it run on to the
+           next double quote would pair an unclosed quote with the opening quote of a
+           later string and report a confusing error far away, inside that
+           string; stopping at the line end reports the real culprit. *)
         let rec string_end i buffer =
-          if i >= n then Error [ diagnostic offset "unterminated string literal" ]
+          if at_line_end i then Error [ unterminated_string offset ]
           else
             match text.[i] with
             | '"' -> Ok (i + 1, Buffer.contents buffer)
             | '\\' when i + 1 >= n -> Error [ diagnostic i "unterminated escape" ]
+            | '\\' when at_line_end (i + 1) -> Error [ unterminated_string offset ]
             | '\\' -> (
                 match decode_escape i with
                 | Error diagnostics -> Error diagnostics

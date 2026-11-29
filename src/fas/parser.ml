@@ -2065,7 +2065,18 @@ module P = struct
     skip_newlines p;
     if not (eat p Token.Kw_else) then
       let close = p.tokens.(p.pos - 1).Token.span in
-      Error [ Diag.error close "if-expression requires an `else` branch" ]
+      (* Only an `if` in value position gets here (after `return`, `=`, an
+         operator or an argument), so say why the `else` is needed and how
+         to write the statement form the user often meant. *)
+      Error
+        [
+          Diag.error close
+            ~help:
+              "this `if` produces a value, so it needs a value for when the condition \
+               is false too; to act only when it holds, use an `if` statement: \
+               `if cond { return x }`"
+            "an `if` used as a value needs an `else` branch";
+        ]
     else (
       skip_newlines p;
       let* no = if at p Token.Kw_if then if_expression p else if_expression_branch p in

@@ -9006,10 +9006,17 @@ let () =
   syntax_pin "removed-question-token" removed_question 1
     (String.index removed_question '?' + 1)
     1 "Fas has no `?:`; write `if c { a } else { b }`";
+  (* An unclosed quote is reported on its own line, not paired with the
+     opening quote of a string on a later line. *)
+  syntax_pin "string-ends-at-line-end"
+    "fn f() addr {\n    a addr = c\"oops\n    return c\"--- n=%ld ---\\n\"\n}\n" 2 14 1
+    "unterminated string literal";
+  syntax_pin "string-escaped-newline-is-unterminated" "fn f() addr { return \"ab\\\n\" }\n"
+    1 22 1 "unterminated string literal";
   let missing_if_else = "fn f() i32 { return if true { 1 } }" in
   syntax_pin "if-expression-requires-else" missing_if_else 1
     (String.index missing_if_else '}' + 1)
-    1 "if-expression requires an `else` branch";
+    1 "an `if` used as a value needs an `else` branch";
   parse_error_message "if-expression-rejects-statements"
     "expected an expression, found `return`"
     "fn f() i32 { return if true { return 1 } else { 0 } }\n";
