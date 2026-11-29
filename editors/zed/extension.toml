@@ -12,7 +12,7 @@ version = "0.7.0"
 
 [grammars.fas]
 repository = "https://github.com/fas-language/fas"
-rev = "9df1c2f26bc599c165a41062f22a7b6718e8d562"
+rev = "792f76239b1f0a4534348bac8dfc57e07c3cf07d"
 path = "editors/tree-sitter-fas"
 
 [language_servers.fas]
