@@ -13,6 +13,32 @@ fn mem_out_of_memory() void {
     os_exit(2)
 }
 
+// The largest request the library accepts: the 47-bit user address space.
+// Anything bigger can never be mapped, and keeping every size below it
+// means the allocator's own `n + 16`, page rounding and alignment padding
+// cannot wrap.
+const MEM_MAX usize = 0x800000000000
+
+// `count` elements of `size` bytes, in bytes. Counts that come from
+// untrusted input (a file's element count, say) would otherwise wrap to a
+// small size and the caller would write past the block; too big means out
+// of memory.
+fn mem_bytes(count usize, size usize) usize {
+    if size != 0 && count > MEM_MAX / size { mem_out_of_memory() }
+    return count * size
+}
+
+// `a + b` for element counts and sizes; past MEM_MAX means out of memory.
+fn mem_sum(a usize, b usize) usize {
+    if a > MEM_MAX || b > MEM_MAX - a { mem_out_of_memory() }
+    return a + b
+}
+
+// The most elements of `size` bytes that fit in MEM_MAX.
+fn mem_max_count(size usize) usize {
+    return if size == 0 { MEM_MAX } else { MEM_MAX / size }
+}
+
 // Fresh zeroed pages from the kernel, `n` rounded up to the page size.
 // The arena functions are for one thread at a time: give each worker its
 // own arena.
@@ -126,6 +152,7 @@ fn heap_class(n usize) usize {
 
 // `n` bytes, not zeroed. Any thread may call the heap functions.
 fn heap_alloc(n usize) addr {
+    if n > MEM_MAX { mem_out_of_memory() }
     r handle[Region] = current_region
     if r == null { return heap_alloc_plain(n) }
     block addr = arena_alloc(&r.arena, n + 16, 16)
@@ -139,6 +166,7 @@ var heap_single_threaded bool = false
 
 // Allocates on the ordinary heap even inside a region, for values that escape it.
 fn heap_alloc_plain(n usize) addr {
+    if n > MEM_MAX { mem_out_of_memory() }
     if n > HEAP_SMALL_MAX {
         size usize = mem_round_pages(n + 16)
         p addr = mem_pages(size)
@@ -211,6 +239,7 @@ fn heap_free(p addr) void {
 // Resizes to `n` bytes, keeping the first min(old, n) bytes; null `p`
 // allocates. The block may move.
 fn heap_realloc(p addr, n usize) addr {
+    if n > MEM_MAX { mem_out_of_memory() }
     if p == null { return heap_alloc(n) }
     have usize = heap_size(p)
     if n <= have && (n > HEAP_SMALL_MAX || have <= HEAP_SMALL_MAX) { return p }
@@ -247,6 +276,7 @@ fn heap_realloc(p addr, n usize) addr {
 
 // Allocates `n` bytes at a power-of-two alignment, optionally zeroed.
 fn heap_alloc_aligned(n usize, alignment usize, zeroed bool) addr {
+    if n > MEM_MAX { mem_out_of_memory() }
     if alignment <= 16 {
         return if zeroed { heap_alloc_zeroed(n) } else { heap_alloc(n) }
     }
@@ -296,6 +326,7 @@ fn arena_new_chunk(a handle[Arena], need usize) void {
 
 // `n` zeroed bytes aligned to `align` (a power of two, at most 4096).
 fn arena_alloc(a handle[Arena], n usize, align usize) addr {
+    if n > MEM_MAX { mem_out_of_memory() }
     start usize = (a.used + align - 1) & ~(align - 1)
     if a.chunk == null || start + n > a.cap {
         arena_new_chunk(a, n + align)

@@ -13,10 +13,12 @@ struct Buf {
 
 // room for `extra` more bytes
 fn buf_reserve(b handle[Buf], extra usize) void {
-    need usize = b.n + extra
+    // checked: `extra` may come from untrusted input (a file size)
+    need usize = mem_sum(b.n, extra)
     if need <= b.cap { return }
     cap usize = if b.cap < 64 { 64 } else { b.cap }
     while cap < need { cap *= 2 }
+    if cap > MEM_MAX { cap = MEM_MAX }
     b.p = heap_realloc(b.p, cap)
     b.cap = cap
 }

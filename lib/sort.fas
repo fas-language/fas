@@ -27,7 +27,7 @@ fn sort[T, LESS fn(T, T) bool](p addr, n usize) void {
         lo = hi
     }
     if n <= SORT_RUN { return }
-    tmp addr = heap_alloc(n * sizeof[T])
+    tmp addr = heap_alloc(mem_bytes(n, sizeof[T]))
     src addr = p
     dst addr = tmp
     width usize = SORT_RUN
@@ -86,7 +86,7 @@ fn sort_by[T, LESS fn(handle[T], handle[T]) bool](p addr, n usize) void {
     // Insertion sort for the initial short runs. Reuse the merge buffer
     // for the one record held out of the array at each step.
     scratch_count usize = if n <= SORT_RUN { 1 } else { n }
-    tmp addr = heap_alloc_aligned(scratch_count * size, alignof[T], false)
+    tmp addr = heap_alloc_aligned(mem_bytes(scratch_count, size), alignof[T], false)
     defer { heap_free_aligned(tmp, alignof[T]) }
     x handle[T] = handle_from_addr[T](tmp)
     lo usize = 0

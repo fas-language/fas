@@ -14,10 +14,15 @@ struct Vec[T] {
 
 // Reserves room for at least `extra` more elements.
 fn vec_reserve[T](v handle[Vec[T]], extra usize) void {
-    need usize = v.n + extra
+    // checked: `extra` may come from untrusted input, and a wrapped size
+    // would hand back a block smaller than `cap` claims
+    need usize = mem_sum(v.n, extra)
     if need <= v.cap { return }
+    most usize = mem_max_count(sizeof[T])
+    if need > most { mem_out_of_memory() }
     cap usize = if v.cap < 8 { 8 } else { v.cap }
     while cap < need { cap *= 2 }
+    if cap > most { cap = most }
     if alignof[T] <= 16 {
         v.p = heap_realloc(v.p, cap * sizeof[T])
     } else {

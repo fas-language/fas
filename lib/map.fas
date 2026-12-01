@@ -68,8 +68,10 @@ fn map_grow_to[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH, 
     old addr = m.slots
     old_cap usize = m.cap
     cap usize = if old_cap == 0 { 16 } else { old_cap * 2 }
+    // bounded first, so doubling cannot wrap
+    if target > mem_max_count(sizeof[MapSlot[K, V]]) { mem_out_of_memory() }
     while cap < target { cap *= 2 }
-    m.slots = heap_alloc_zeroed(cap * sizeof[MapSlot[K, V]])
+    m.slots = heap_alloc_zeroed(mem_bytes(cap, sizeof[MapSlot[K, V]]))
     m.cap = cap
     mask usize = cap - 1
     for j usize in 0..old_cap {
@@ -90,7 +92,7 @@ fn map_grow[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH, EQ]
 }
 
 fn map_reserve[K, V, HASH fn(K) u64, EQ fn(K, K) bool](m handle[Map[K, V, HASH, EQ]], count usize) void {
-    need usize = (count * 4) / 3 + 1
+    need usize = mem_bytes(count, 4) / 3 + 1
     if need > m.cap { map_grow_to(m, need) }
 }
 

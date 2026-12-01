@@ -1,0 +1,38 @@
+// Sizes that would wrap must end in "out of memory" (exit 2), never in a
+// block smaller than the caller asked for. Argument 1 picks the case; each
+// case should not return. Exits 0 for an unknown case, 1 when a case returns.
+
+use "../../lib/core.fas"
+
+fn main(argc i32, argv addr) i32 {
+    os_init(argc, argv)
+    which u64 = bytes_to_u64(bytes_c(os_arg(1))) catch 99
+    big usize = ~zext[usize](0)
+    if which == 0 {
+        // v.n + extra wraps to below cap
+        v Vec[u64] = {}
+        vec_push(&v, 1)
+        vec_reserve(&v, big)
+    } else if which == 1 {
+        // need fits, need * sizeof[T] does not
+        v Vec[u64] = {}
+        vec_reserve(&v, big / 4)
+    } else if which == 2 {
+        b Buf = {}
+        buf_u8(&b, 1)
+        buf_reserve(&b, big)
+    } else if which == 3 {
+        m Map[u64, u64, u64_hash, u64_eq] = {}
+        map_reserve(&m, big / 2)
+    } else if which == 4 {
+        p addr = heap_alloc(big - 8)
+    } else if which == 5 {
+        p addr = heap_alloc_aligned(big - 8, 64, false)
+    } else if which == 6 {
+        p addr = heap_alloc(16)
+        q addr = heap_realloc(p, big)
+    } else {
+        return 0
+    }
+    return 1
+}

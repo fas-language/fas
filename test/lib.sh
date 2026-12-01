@@ -4,7 +4,8 @@
 # (test/lib/paths.out, made by OCaml) and its realpath the system's. Native
 # and LLVM, at O0 and O2. test/lib/thread.fas runs the thread pool with 1,
 # 2, 3, 16 threads and one per CPU. test/lib/region.fas checks heap scopes
-# and worker allocation ownership.
+# and worker allocation ownership. test/lib/oom.fas checks that sizes which
+# would wrap end in "out of memory".
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 OCAML_FAS=${OCAML_FAS:-$ROOT/_build/default/bin/main.exe}
@@ -40,6 +41,14 @@ run() {
   "$@" -o "$COMPONENT_TMP/region" "$ROOT/test/lib/region.fas"
   timeout 120 "$COMPONENT_TMP/region" ||
     { echo "lib: $label: heap regions failed" >&2; exit 1; }
+  # sizes that would wrap end in "out of memory", exit 2
+  "$@" -o "$COMPONENT_TMP/oom" "$ROOT/test/lib/oom.fas"
+  for case in 0 1 2 3 4 5 6; do
+    status=0
+    "$COMPONENT_TMP/oom" $case 2>"$COMPONENT_TMP/err" || status=$?
+    [ "$status" = 2 ] && grep -q "out of memory" "$COMPONENT_TMP/err" ||
+      { echo "lib: $label: oom case $case exited $status" >&2; exit 1; }
+  done
 }
 for level in 0 2; do
   run "native O$level" env -u FAS_ORACLE "$OCAML_FAS" -O$level

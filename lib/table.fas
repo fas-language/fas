@@ -80,7 +80,7 @@ fn table_grow[K, V, HASH fn(handle[K]) u64, EQ fn(handle[K], handle[K]) bool](
     old_cap usize = t.cap
     cap usize = if old_cap == 0 { 16 } else { old_cap * 2 }
     size usize = sizeof[TableSlot[K, V]]
-    t.slots = heap_alloc_aligned(cap * size, alignof[TableSlot[K, V]], true)
+    t.slots = heap_alloc_aligned(mem_bytes(cap, size), alignof[TableSlot[K, V]], true)
     t.cap = cap
     mask usize = cap - 1
     for j usize in 0..old_cap {
