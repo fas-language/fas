@@ -130,6 +130,7 @@ let resolve (program : Ast.program) =
               (function
               | Ast.Named_type (name, span) -> (
                   match split_dotted name with
+                  | Some (prefix, _) when Names.is_module_prefix prefix -> None
                   | Some (alias, _) ->
                       error span
                         (Printf.sprintf
@@ -182,6 +183,7 @@ let resolve (program : Ast.program) =
                           }
                       in
                       Some (Ast.Named_type (c_name name span, span))
+                  | Some (prefix, _) when Names.is_module_prefix prefix -> None
                   | Some (alias, _) ->
                       error span
                         (Printf.sprintf "`%s` is not a C alias in this file" alias);

@@ -272,6 +272,15 @@ module P = struct
     p.delimited_depth <- previous;
     result
 
+  (* `use "f.fas" as NAME`: the file's names are then reached only as
+     `NAME.x` (Fas_modules) *)
+  let fas_alias p =
+    if (peek p).kind = Token.Ident "as" then (
+      ignore (bump p);
+      let alias_span = (peek p).span in
+      Result.map (fun name -> Some (name, alias_span)) (ident p))
+    else Ok None
+
   let end_stmt p =
     if eat p Token.Semi then (
       skip_newlines p;
@@ -461,6 +470,24 @@ module P = struct
 
   and ty_inner p =
     match (peek p).kind with
+    (* a dotted name comes first: an alias may spell a builtin type name
+       (`vec.Vec[u8]` through `use "vec.fas" as vec`) *)
+    (* `c.FILE`: a C type through the file's C alias. C_names checks the
+       alias and turns it into the internal C name. *)
+    | Token.Ident s
+      when (peek_n p 1).kind = Token.Dot
+           && (match (peek_n p 2).kind with Token.Ident _ -> true | _ -> false) ->
+        let first = bump p in
+        ignore (bump p);
+        let last = bump p in
+        let name = match last.kind with Token.Ident n -> n | _ -> assert false in
+        let dotted_span = { first.span with Span.end_offset = last.span.Span.end_offset } in
+        (* `m.Vec[u8]`: a generic type through a Fas file alias *)
+        if at p Token.Lbracket then
+          let span = span p in
+          let* args = generic_args p in
+          Ok (Ast.Applied_type (s ^ "." ^ name, dotted_span, args, span))
+        else Ok (Ast.Named_type (s ^ "." ^ name, dotted_span))
     | Token.Kw_error ->
         let token = bump p in
         Ok (Ast.Named_type ("error", token.span))
@@ -558,18 +585,6 @@ module P = struct
             ~column:first.Span.column
         in
         error primary "C type `char*` is not a Fas type; use `addr`"
-    (* `c.FILE`: a C type through the file's C alias. C_names checks the
-       alias and turns it into the internal C name. *)
-    | Token.Ident s
-      when (peek_n p 1).kind = Token.Dot
-           && (match (peek_n p 2).kind with Token.Ident _ -> true | _ -> false) ->
-        let first = bump p in
-        ignore (bump p);
-        let last = bump p in
-        let name = match last.kind with Token.Ident n -> n | _ -> assert false in
-        Ok
-          (Ast.Named_type
-             (s ^ "." ^ name, { first.span with Span.end_offset = last.span.Span.end_offset }))
     | Token.Ident s ->
         let token = bump p in
         if at p Token.Lbracket then
@@ -671,18 +686,25 @@ module P = struct
     | Token.Ident name, _ when Names.parser_type_name name ->
         let* t = ty p in
         Ok (Ast.Type_arg t)
-    | Token.Ident _, Token.Lbracket ->
-        let previous = p.pos in
-        let* t = ty_unchecked p in
-        if at p Token.Comma || at p Token.Rbracket || at p Token.Kw_fails then
-          Ok (Ast.Type_or_index t)
-        else (
-          p.pos <- previous;
-          let* e = expr p in
-          Ok (Ast.Const_arg e))
+    | Token.Ident _, Token.Lbracket -> type_or_expr_arg p
+    (* `m.Vec[u8]`: a generic type through a Fas file alias *)
+    | Token.Ident _, Token.Dot
+      when (match (peek_n p 2).kind with Token.Ident _ -> true | _ -> false)
+           && (peek_n p 3).kind = Token.Lbracket ->
+        type_or_expr_arg p
     | _ ->
         let* e = expr p in
         Ok (Ast.Const_arg e)
+
+  and type_or_expr_arg p =
+    let previous = p.pos in
+    let* t = ty_unchecked p in
+    if at p Token.Comma || at p Token.Rbracket || at p Token.Kw_fails then
+      Ok (Ast.Type_or_index t)
+    else (
+      p.pos <- previous;
+      let* e = expr p in
+      Ok (Ast.Const_arg e))
 
   and generic_application_is_call p =
     let rec scan i depth =
@@ -854,8 +876,9 @@ module P = struct
               "an OS-conditional use takes a Fas file; put C headers and blocks \
                inside that file"
           else
+            let* alias = fas_alias p in
             let* () = end_stmt p in
-            Ok [ Ast.Use { path; c_header = None; alias = None; os = Some os; span = path_span } ]
+            Ok [ Ast.Use { path; c_header = None; alias; os = Some os; span = path_span } ]
         end
         else
           let path_span = span p in
@@ -910,8 +933,9 @@ module P = struct
             in
             Ok [ Ast.Use { path; c_header = Some header; alias; os = None; span } ]
           else
+            let* alias = fas_alias p in
             let* () = end_stmt p in
-            Ok [ Ast.Use { path; c_header = None; alias = None; os = None; span = path_span } ]
+            Ok [ Ast.Use { path; c_header = None; alias; os = None; span = path_span } ]
     | Token.Kw_const when (peek_n p 1).kind = Token.Ident "assert" ->
         let* cond, message, span = const_assert_parts p in
         Ok [ Ast.Const_assert { cond; message; span } ]

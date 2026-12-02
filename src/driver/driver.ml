@@ -295,6 +295,8 @@ let load_program_with ?(overlay = fun _ -> None) ?recovery ?(edits = []) ~limits
   let loaded = Hashtbl.create 16 in
   let chains = Hashtbl.create 16 in
   let load_order = ref [] in
+  (* each file's plain and aliased Fas uses, for Fas_modules *)
+  let use_edges : (string, Fas_modules.edge list) Hashtbl.t = Hashtbl.create 16 in
   let total_bytes = ref 0 in
   let budget_error span name value =
     Error
@@ -404,7 +406,7 @@ let load_program_with ?(overlay = fun _ -> None) ?recovery ?(edits = []) ~limits
                           when os <> (Target_layout.current ()).Target_layout.os ->
                             (* built for another OS: not part of this program *)
                             dependencies rest
-                        | Ast.Use { path = dependency; c_header = None; span; _ }
+                        | Ast.Use { path = dependency; c_header = None; span; alias; _ }
                           :: rest -> (
                             match use_path_error dependency with
                             | Some message ->
@@ -415,6 +417,16 @@ let load_program_with ?(overlay = fun _ -> None) ?recovery ?(edits = []) ~limits
                                 let target_display, target_canonical =
                                   use_target display_path canonical dependency
                                 in
+                                Hashtbl.replace use_edges canonical
+                                  (Option.value ~default:[]
+                                     (Hashtbl.find_opt use_edges canonical)
+                                  @ [
+                                      {
+                                        Fas_modules.target =
+                                          canonical_path target_canonical;
+                                        alias;
+                                      };
+                                    ]);
                                 match
                                   visit file_chain target_display dependency
                                     target_canonical (Some span)
@@ -441,11 +453,20 @@ let load_program_with ?(overlay = fun _ -> None) ?recovery ?(edits = []) ~limits
   in
   match visit [] root root root None with
   | Error diagnostics -> Error diagnostics
-  | Ok () ->
+  | Ok () -> (
       let files =
         Hashtbl.fold (fun path program acc -> (path, program) :: acc) loaded []
         |> List.sort (fun (left, _) (right, _) -> String.compare left right)
       in
+      (* Fas file aliases: rename the files behind an alias *)
+      match
+        Fas_modules.resolve ~root:(canonical_path root)
+          ~files:(List.map (fun (path, program) -> (path, program.Ast.items)) files)
+          ~edges:use_edges
+      with
+      | Error diagnostics -> Error diagnostics
+      | Ok renamed ->
+      let files = List.map (fun (path, items) -> (path, { Ast.items })) renamed in
       let ordered_files =
         List.rev !load_order
         |> List.filter_map (fun path ->
@@ -457,7 +478,7 @@ let load_program_with ?(overlay = fun _ -> None) ?recovery ?(edits = []) ~limits
             List.filter
               (function
                 (* C aliases stay for C_names.resolve, which drops them *)
-                | Ast.Use { alias = Some _; _ } -> true
+                | Ast.Use { alias = Some _; c_header = Some _; _ } -> true
                 | Ast.Use _ | Ast.Pkg _ -> false
                 | _ -> true)
               program.Ast.items)
@@ -494,7 +515,7 @@ let load_program_with ?(overlay = fun _ -> None) ?recovery ?(edits = []) ~limits
         ( { Ast.items },
           List.map (fun (path, chain) -> (path, chain)) chains,
           c_units,
-          imports "asm" )
+          imports "asm" ))
 
 let write_file path text =
   let channel = open_out_bin path in

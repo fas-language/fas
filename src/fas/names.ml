@@ -360,3 +360,8 @@ let fn_check_parameter name =
   else None
 
 let is_fn_check name = Option.is_some (fn_check_parameter name)
+
+(* the module prefixes of Fas files reached through an alias (Fas_modules):
+   their items are named `prefix.name`; C_names skips such dotted names *)
+let module_prefixes : (string, unit) Hashtbl.t = Hashtbl.create 8
+let is_module_prefix name = Hashtbl.mem module_prefixes name

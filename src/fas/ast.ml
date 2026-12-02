@@ -1181,7 +1181,8 @@ let render_program program =
             | None -> ());
             text "\"";
             add_escaped path;
-            text "\""
+            text "\"";
+            as_alias ()
         | Some (C_quoted header) ->
             text ("use \"" ^ path ^ "\"");
             text " \"";

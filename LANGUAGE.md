@@ -1284,7 +1284,21 @@ fn main() i32 {
 
 Every `use` that names a file (a Fas file, a C header, an assembly file, or `use pkg`) goes at the top of the file. Only comments, blank lines and inline `use "asm" <<TAG` and `use "C" as c <<TAG` blocks may come before or between them; a `use` after any other item is an error. The inline blocks hold code rather than naming a file, so they may also sit next to the declarations they belong with.
 
-`use "path.fas"` is relative to the file that contains it. The whole `use` closure shares one namespace: there are no modules, qualifiers or visibility. Give the compiler only the root file.
+`use "path.fas"` is relative to the file that contains it. A plain `use` shares one namespace with the used file and with everything it uses through plain `use`s. There is no visibility: every top-level name is public. Give the compiler only the root file.
+
+`use "path.fas" as m` puts that file, and everything it uses through plain `use`s, behind the alias `m`. Its names are then written `m.name`: `m.vec_push(&v, 1)`, `m.Vec[u8]`, `m.Color.Red`, `m.counter = 0`. They never clash with your own names and never leak into files that use yours. A file reached both plainly and through an alias is still one file with one set of types. Error names stay one program-wide set, and items with C linkage keep their names. The alias may not repeat a C alias or a top-level name visible in the file, and no local or parameter in the file may reuse it. In the object file an aliased item is named `m.name`, after the used file's name.
+
+```fas
+use "lib/vec.fas" as vec
+
+fn os_write(fd i32, p addr, n usize) void { }   // no clash with lib/os.fas
+
+fn main() i32 {
+    v vec.Vec[i32] = {}
+    vec.vec_push(&v, 42)
+    return vec.vec_get(&v, 0)
+}
+```
 
 `use linux "path.fas"` makes a file part of the program only when building for that OS (`--os`, default and only value today: `linux`). It is the hook for OS-specific code once Fas has more targets: the files for other OSes are never read, so each OS file can define the same functions its own way.
 
