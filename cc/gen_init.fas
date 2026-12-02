@@ -602,8 +602,10 @@ fn gen_static_fill(si handle[StaticInit], tid u32, init handle[Ast], off u64) vo
                     gen_static_write_f80(si, bits, off + elem_sz)
                 } else { gen_static_write_float(si, elem_ty, ast_imag(init), off + elem_sz) }
             } else {
-                re_i u64 = bitcast[u64](cvt[i64](bitcast[f64](init.value)))
-                im_i u64 = bitcast[u64](cvt[i64](bitcast[f64](ast_imag(init))))
+                ebits u32 = ty_int_bits(elem_ty)
+                euns bool = ty_is_unsigned(elem_ty)
+                re_i u64 = cc_fp_to_int_sat(bitcast[f64](init.value), ebits, euns)
+                im_i u64 = cc_fp_to_int_sat(bitcast[f64](ast_imag(init)), ebits, euns)
                 si_write_u64(si, off, re_i, elem_sz)
                 si_write_u64(si, off + elem_sz, im_i, elem_sz)
             }
@@ -793,8 +795,7 @@ fn gen_eval_const_int(n handle[Ast]) u64 {
             fb u64 = gen_eval_const_float(n.a)
             f f64 = bitcast[f64](fb)
             if ty_is_bool(n.ty) { return if f != 0.0 { 1 } else { 0 } }
-            if ty_is_unsigned(n.ty) { return cvt[u64](f) }
-            return bitcast[u64](cvt[i64](f))
+            return cc_fp_to_int_sat(f, ty_int_bits(n.ty), ty_is_unsigned(n.ty))
         }
         v u64 = gen_eval_const_int(n.a)
         if ty_is_bool(n.ty) { return if v != 0 { 1 } else { 0 } }

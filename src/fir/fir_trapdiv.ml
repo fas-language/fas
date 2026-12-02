@@ -67,7 +67,7 @@ let safe_divisor f k b =
 
 (* Rewrites [ir] at the end of block [b] (its later instructions are
    already detached); returns the block the rest of the code goes to *)
-let rewrite f b (ir : inst_rec) =
+let rewrite ~hw f b (ir : inst_rec) =
   match ir.op with
   | Ibin (k, fl, x, y) ->
       let loc = ir.loc in
@@ -96,6 +96,32 @@ let rewrite f b (ir : inst_rec) =
         in
         let trap = add_block f and rest = add_block f in
         set_term ~loc f b (Br (bad, target trap, target rest, 0));
+        (* the trap is a real division fault (#DE), so the program gets
+           SIGFPE, as for a division the hardware checks itself (C programs
+           catch it). Natively: 1 / 0 as an i64 `div`, which keeps its flag
+           (the target checks it) and so is never folded or dropped; the
+           zero is made from [bad] (true here) so it is not a constant, and
+           no inline asm (which would need an external assembler) is used.
+           Through LLVM, whose division by zero is UB: `div` by a zeroed
+           register in inline asm, which no optimizer looks into. The `trap`
+           after either is never reached. *)
+        if hw then begin
+          let one = iconst f (Int 64) 1L in
+          let t = emit1 ~loc f trap (Conv (Zext, bad)) (Int 64) in
+          let zero = emit1 ~loc f trap (Ibin (Sub, 0, t, one)) (Int 64) in
+          ignore (emit1 ~loc f trap (Ibin (Udiv, f_trap, one, zero)) (Int 64))
+        end
+        else
+          emit0 ~loc f trap
+            (Asm
+               {
+                 tmpl = "xorl %%eax, %%eax\n\tdivl %%eax";
+                 aflags = asm_volatile;
+                 outs = [||];
+                 ins = [||];
+                 aargs = [||];
+                 clobbers = [| "eax"; "edx"; "cc" |];
+               });
         emit0 ~loc f trap Trap;
         set_term ~loc f trap Unreachable;
         let r = emit1 ~loc f rest (Ibin (k, fl, x, y)) ty in
@@ -117,7 +143,7 @@ let run_func ~hw (f : func) =
       | Some j ->
           let term = br.term and term_loc = br.term_loc in
           br.insts <- Vec.of_list 0 (Array.to_list (Array.sub insts 0 j));
-          let cur = rewrite f !b (inst f insts.(j)) in
+          let cur = rewrite ~hw f !b (inst f insts.(j)) in
           let rest = Array.sub insts (j + 1) (Array.length insts - j - 1) in
           Array.iter (fun i -> ignore (Vec.push (block f cur).insts i)) rest;
           set_term ~loc:term_loc f cur term

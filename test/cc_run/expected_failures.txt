@@ -10,3 +10,7 @@ gcc/gcc/testsuite/gcc.dg/pr105414.c exit-mismatch: gcc -O2 UB/trap test (clang a
 gcc/gcc/testsuite/gcc.dg/torture/fp-double-convert-float-1.c exit-mismatch: gcc -fexcess-precision test (clang aborts at -O0)
 gcc/gcc/testsuite/gcc.dg/torture/pr19683-1.c exit-mismatch: mips-only target test (inline asm "=l" constraint)
 gcc/gcc/testsuite/gcc.dg/tree-ssa/builtin-sprintf.c exit-mismatch: gcc -O2 __builtin_sprintf constant-folding test
+gcc/gcc/testsuite/gcc.c-torture/execute/20031003-1.c exit-mismatch: fcc defines float->int conversion as saturating (NaN->0, clamp), which is what this test checks; clang leaves it UB and aborts
+gcc/gcc/testsuite/gcc.dg/ubsan/bitint-1.c exit-mismatch: fcc defines MIN/-1 and x/0 as a division fault (SIGFPE); this ubsan test relies on UB not trapping
+gcc/gcc/testsuite/gcc.dg/ubsan/bitint-2.c exit-mismatch: fcc defines MIN/-1 and x/0 as a division fault (SIGFPE); this ubsan test relies on UB not trapping
+gcc/gcc/testsuite/gcc.dg/ubsan/bitint-3.c exit-mismatch: fcc defines MIN/-1 and x/0 as a division fault (SIGFPE); this ubsan test relies on UB not trapping

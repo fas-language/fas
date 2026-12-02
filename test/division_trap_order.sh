@@ -26,7 +26,7 @@ ulimit -c 0 || true
 for level in 0 2; do
   "$CC" -Werror -Wno-override-module -std=c17 -O"$level" "$DTO_TMP/order.ll" \
     "$ROOT/test/division_trap_order.c" -o "$DTO_TMP/order-$level"
-  for spec in 2:132 3:132 4:132 5:132 6:0 7:132 8:0; do
+  for spec in 2:136 3:136 4:136 5:136 6:0 7:136 8:0; do
     want=${spec#*:}
     argc=${spec%%:*}
     set +e

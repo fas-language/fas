@@ -517,6 +517,13 @@ let shift_constant e kind width count =
 let negate_pair e low high =
   neg e low; alu e 2 high 0; neg e high
 
+
+(* A trapping division's check fails: fault as the division itself would
+   (#DE, SIGFPE), not with ud2, so a checked division and one the hardware
+   checks end the same way: xor eax, eax; div eax *)
+let div_fault e =
+  byte e 0x31; byte e 0xc0; byte e 0xf7; byte e 0xf0
+
 let wide_divide g kind flags =
   let e = g.e in
   let signed = kind = Sdiv || kind = Srem in
@@ -533,7 +540,7 @@ let wide_divide g kind flags =
       test e eax; jcc e 5 safe;
       alu e 7 edi (-1); jcc e 5 safe;
       alu e 7 ecx (-1); jcc e 5 safe;
-      byte e 0x0f; byte e 0x0b;
+      div_fault e;
       here e safe
     end;
     test e edx; jcc e 9 dividend_pos;
@@ -546,7 +553,7 @@ let wide_divide g kind flags =
   if has flags f_trap then begin
     let nonzero = ref None in
     mov e esi ecx; rr e 0x09 esi edi; jcc e 5 nonzero;
-    byte e 0x0f; byte e 0x0b;
+    div_fault e;
     here e nonzero
   end;
   (* Restoring division. The numerator shifts into EBX:ESI, with the
@@ -589,7 +596,7 @@ let divide g kind flags n =
       let safe = ref None in
       alu e 7 eax (-(1 lsl (n - 1))); jcc e 5 safe;
       alu e 7 ecx (-1); jcc e 5 safe;
-      byte e 0x0f; byte e 0x0b;
+      div_fault e;
       here e safe
     end;
     op32 e; byte e 0x99

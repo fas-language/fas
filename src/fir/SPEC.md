@@ -340,7 +340,7 @@ Flags are written right after the opcode: `add nsw i32 %a, %b`. The verifier rej
 - A pass that proves the divisor safe may drop the flag.
 - Folding a division by a constant 0 leaves a `trap` in its place.
 
-How the trap happens is the backend's business. Where the machine division does not trap by itself, the backend adds a compare, a branch and a `trap` (`Fir_trapdiv`). The native x86-64 backend leaves divisions of 64-bit operands, and unsigned ones up to 64 bits, to `div`/`idiv`'s #DE and checks the rest. LLVM checks every one. Fas emits every division with the flag.
+How the trap happens is the backend's business, but every backend makes it a division fault (#DE, `SIGFPE`), so a checked division and one the hardware checks end the same way. Where the machine division does not trap by itself, the backend adds a compare, a branch and a faulting division (`Fir_trapdiv`). The native x86-64 and i386 backends leave divisions of 64-bit operands, and unsigned ones up to 64 bits, to `div`/`idiv`'s #DE and check the rest. LLVM checks every one. Fas and fcc emit every division with the flag.
 
 ### Float arithmetic (scalar or vector of floats)
 
@@ -521,7 +521,7 @@ Store-to-load forwarding, merging equal loads, removing dead stores to non-escap
 - **Infinite loops are defined.** There is no forward-progress assumption: a loop without side effects may be deleted only once its trip count is proven finite.
 - **No unwinding** (§1). Nothing in Fir unwinds a frame, so no instruction has an exceptional edge.
 - **Running out of stack is an implementation limit, not undefined behaviour.** The program faults on the guard page. How much stack a function uses is not part of the contract: a backend may inline and so grow frames.
-- **`trap` and trapping division** end the program with a hardware exception; which signal is unspecified (`ud2` gives `SIGILL`, a division trap `SIGFPE`).
+- **`trap` and trapping division** end the program with a hardware exception: `trap` is `ud2` (`SIGILL`), a trapping division a division fault (`SIGFPE`).
 
 ### Constant time (secret values)
 

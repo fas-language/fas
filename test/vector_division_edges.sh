@@ -20,7 +20,7 @@ for level in 0 2; do
   FAS_OPT="$LLVM_OPT" FAS_LLC="$LLVM_LLC" FAS_CC="$CC" \
     "$OCAML_FAS" -O"$level" "$ROOT/test/vector_division_edges.fas" \
     -o "$DIVISION_TMP/division-$level"
-  for spec in 1:0 2:132 3:132 4:132 5:132 6:0 7:0 8:132; do
+  for spec in 1:0 2:136 3:136 4:136 5:136 6:0 7:0 8:136; do
     want=${spec#*:}
     argc=${spec%%:*}
     set +e

@@ -27,6 +27,28 @@ scalar arithmetic, and uses GNU as for C inline assembly. Floating-point
 code, aggregate call signatures, DWARF, and direct linking through
 the fcc driver require further work.
 
+## Defined behaviour
+
+fcc gives C's undefined arithmetic one meaning and lowers it to Fir that
+has no poison and no UB, the same way Fas does. A program therefore
+behaves the same on both backends and at every optimization level, and
+a verifier can reason about the Fir as written.
+
+- `+ - *`, including signed overflow, wrap (two's complement). fcc
+  never emits `nsw`, `nuw` or `inbounds`, and turns off strict aliasing.
+- `/` and `%` by zero, and `MIN / -1`, `MIN % -1`, are a division fault
+  (`SIGFPE`): every division carries Fir's `trap` flag. This covers
+  vectors, complex integers, `_BitInt` and VLA pointer differences.
+- A shift count is reduced modulo the width of the shifted type (masked
+  for power-of-two widths), as x86 does. `1 << 33` is `2`, and a negative
+  count of a 32-bit shift becomes `31`.
+- Float-to-integer conversion saturates: NaN gives 0, and out-of-range
+  values clamp to the type's minimum or maximum. Static initializers fold
+  with the same rule.
+
+A constant expression that the standard requires to be valid, such as a
+static initializer that divides by zero, is still a compile error.
+
 The translation unit owns a `Pp` and its allocation region. File buffers
 and unsuccessful file lookups are cached for the life of the translation
 unit. A sparse physical line map survives splicing. The lexer interns

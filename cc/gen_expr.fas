@@ -365,8 +365,10 @@ fn gen_convert(val_v u32, from_ty u32, to_ty u32) u32 {
 
     // Real Float -> Integer
     if ty_is_real_float(fu) && ty_is_integer(tu) {
-        if ty_is_unsigned(tu) { return gen_cast(c"fptoui", tu, val_v) }
-        return gen_cast(c"fptosi", tu, val_v)
+        // C leaves an out-of-range value (or NaN) undefined; fcc gives it the
+        // Fas meaning instead: NaN is 0, out-of-range values clamp (_sat)
+        if ty_is_unsigned(tu) { return gen_cast(c"fptoui_sat", tu, val_v) }
+        return gen_cast(c"fptosi_sat", tu, val_v)
     }
 
     // Real Float -> Real Float
@@ -480,7 +482,7 @@ fn gen_complex_binop(op Bytes, tid u32, lhs_p u32, rhs_p u32) u32 {
         mul_op addr = if is_flt { c"fmul" } else { c"mul" }
         add_op addr = if is_flt { c"fadd" } else { c"add" }
         sub_op addr = if is_flt { c"fsub" } else { c"sub" }
-        div_op addr = if is_flt { c"fdiv" } else if ty_is_unsigned(et) { c"udiv" } else { c"sdiv" }
+        div_op addr = if is_flt { c"fdiv" } else if ty_is_unsigned(et) { c"udiv trap" } else { c"sdiv trap" }
         ac u32 = gen_binop(mul_op, et, a, c)
         bd u32 = gen_binop(mul_op, et, b, d)
         bc u32 = gen_binop(mul_op, et, b, c)
@@ -679,6 +681,19 @@ fn gen_signed_op(op addr, ty u32, lhs u32, rhs u32) u32 {
     return narrow
 }
 
+// C leaves a shift by a negative count or by the width or more undefined,
+// and Fir makes it poison. fcc defines it the way x86 does for 32- and
+// 64-bit shifts: the count is taken modulo the width (a power-of-two width
+// masks; a _BitInt of another width uses an unsigned remainder). A negative
+// count, read as unsigned, wraps the same way.
+fn gen_shift_count(ty u32, count u32) u32 {
+    et u32 = if ty_kind(ty) == TYK_VECTOR { ty_node(ty_unqual(ty)).elem } else { ty }
+    bits u64 = zext[u64](ty_int_bits(et))
+    if bits == 0 { return count }
+    if (bits & (bits - 1)) == 0 { return gen_binop(c"and", ty, count, gen_const_int(ty, bits - 1)) }
+    return gen_binop(c"urem", ty, count, gen_const_int(ty, bits))
+}
+
 fn gen_arith_op(op Bytes, eval_ty u32, lhs u32, rhs u32) u32 fails {
     u u32 = ty_unqual(eval_ty)
     k u8 = ty_kind(u)
@@ -732,13 +747,16 @@ fn gen_arith_op(op Bytes, eval_ty u32, lhs u32, rhs u32) u32 fails {
     if bytes_eq_c(op, c"+") { return gen_signed_op(c"add", u, lhs, rhs) }
     if bytes_eq_c(op, c"-") { return gen_signed_op(c"sub", u, lhs, rhs) }
     if bytes_eq_c(op, c"*") { return gen_signed_op(c"mul", u, lhs, rhs) }
-    if bytes_eq_c(op, c"/") { return gen_binop(if is_uns { c"udiv" } else { c"sdiv" }, u, lhs, rhs) }
-    if bytes_eq_c(op, c"%") { return gen_binop(if is_uns { c"urem" } else { c"srem" }, u, lhs, rhs) }
+    // C leaves x / 0, x % 0 and MIN / -1 undefined; fcc makes them trap
+    // (SIGFPE), never poison. x86 division faults on them by itself, so the
+    // flag costs nothing where the operands are 64-bit or unsigned.
+    if bytes_eq_c(op, c"/") { return gen_binop(if is_uns { c"udiv trap" } else { c"sdiv trap" }, u, lhs, rhs) }
+    if bytes_eq_c(op, c"%") { return gen_binop(if is_uns { c"urem trap" } else { c"srem trap" }, u, lhs, rhs) }
     if bytes_eq_c(op, c"&") { return gen_binop(c"and", u, lhs, rhs) }
     if bytes_eq_c(op, c"|") { return gen_binop(c"or", u, lhs, rhs) }
     if bytes_eq_c(op, c"^") { return gen_binop(c"xor", u, lhs, rhs) }
-    if bytes_eq_c(op, c"<<") { return gen_binop(c"shl", u, lhs, rhs) }
-    if bytes_eq_c(op, c">>") { return gen_binop(if is_uns { c"lshr" } else { c"ashr" }, u, lhs, rhs) }
+    if bytes_eq_c(op, c"<<") { return gen_binop(c"shl", u, lhs, gen_shift_count(u, rhs)) }
+    if bytes_eq_c(op, c">>") { return gen_binop(if is_uns { c"lshr" } else { c"ashr" }, u, lhs, gen_shift_count(u, rhs)) }
     return lhs
 }
 
@@ -1208,7 +1226,8 @@ fn gen_binary(n handle[Ast]) u32 fails {
         } else {
             esz_v = gen_const_i64(bitcast[i64](elem_size))
         }
-        q u32 = gen_binop_raw(c"sdiv", c"i64", diff, esz_v)
+        // a VLA element size is a runtime value that may be 0: trap, not poison
+        q u32 = gen_binop_raw(if is_vla { c"sdiv trap" } else { c"sdiv" }, c"i64", diff, esz_v)
         return gen_convert(q, ty_int64_type(), n.ty)
     }
 

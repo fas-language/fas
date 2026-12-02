@@ -198,7 +198,7 @@ fn se_cast_constant(p handle[Parser], n handle[Ast], a handle[Ast]) void {
     } else if ty_is_integer(ty) && (a.flags & NF_FLOAT_CONST) != 0 {
         v f64 = se_fp(a)
         if ty_is_bool(ty) { n.value = if se_truth(a) { 1 } else { 0 } }
-        else { n.value = se_value(ty, if ty_is_unsigned(ty) { cvt[u64](v) } else { bitcast[u64](cvt[i64](v)) }) }
+        else { n.value = se_value(ty, cc_fp_to_int_sat(v, ty_int_bits(ty), ty_is_unsigned(ty))) }
         if ty_is_real_float(from) && a.kind == ND_FLOAT { n.flags |= NF_ICE }
         else { n.flags |= NF_FOLD }
     } else if (ty_is_real_float(ty) || ty_is_complex(ty)) && (a.flags & (NF_INT_VALUE | NF_FLOAT_CONST)) != 0 {
@@ -787,4 +787,24 @@ fn se_conditional(p handle[Parser], t Token, cond handle[Ast], a handle[Ast], b 
         }
     }
     return n
+}
+
+// Float to integer the way fcc's generated code converts (Fir fptosi_sat /
+// fptoui_sat): NaN is 0 and out-of-range values clamp to the type's range,
+// so a folded constant matches the same cast done at run time. `bits` above
+// 64 clamps to the 64-bit range (the folded value is held in a u64).
+fn cc_fp_to_int_sat(v f64, bits u32, uns bool) u64 {
+    if v != v { return 0 }
+    w u32 = if bits > 64 || bits == 0 { 64 } else { bits }
+    lim f64 = 1.0 // 2^w (unsigned) or 2^(w-1) (signed), exact in f64
+    for i u32 in 0..(if uns { w } else { w - 1 }) { lim = lim * 2.0 }
+    one u64 = 1
+    if uns {
+        if v <= -1.0 { return 0 }
+        if v >= lim { return if w == 64 { 0xffffffffffffffff } else { (one << zext[u64](w)) - 1 } }
+        return cvt[u64](v)
+    }
+    if v >= lim { return (one << zext[u64](w - 1)) - 1 }
+    if v < -lim { return 0 - (one << zext[u64](w - 1)) }
+    return bitcast[u64](cvt[i64](v))
 }
